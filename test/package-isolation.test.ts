@@ -193,12 +193,17 @@ test("Pi SDK peers optional and development versions satisfy the declared peer r
 	for (const name of piSdks) {
 		expect({ sdk: name, meta: pkg.peerDependenciesMeta[name] }).toEqual({ sdk: name, meta: { optional: true } });
 	}
-	// The codemode compatibility window: pi-coding-agent's declared range
-	// admits 1.x releases that dropped exports Pi consumers rely on, so the
-	// constraint is a capped 1.0.x window (superset of the dev-exact pin),
-	// and the dev-side override must stay inside that window.
-	expect(pkg.peerDependencies["@earendil-works/pi-codemode"]).toBe("~1.0.3");
-	expect(pkg.overrides["@earendil-works/pi-codemode"]).toBe("1.0.3");
+	// The verified dependency configuration (Pi SDK 1.6.0 alignment): every
+	// Pi SDK peer declares the 1.6 window the development tree pins exactly,
+	// and no override remains — pi-coding-agent and pi-durable 1.6.0 pin their
+	// own dependencies exactly, so the 1.0.x-era drift hazard (an unguided
+	// resolver landing an incompatible codemode/chord copy) no longer needs a
+	// capped window or an override to counter.
+	expect(pkg.overrides).toBeUndefined();
+	for (const name of piSdks) {
+		if (!name.startsWith("@earendil-works/")) continue;
+		expect({ sdk: name, range: pkg.peerDependencies[name] }).toEqual({ sdk: name, range: "^1.6.0" });
+	}
 	// Every peer with a pinned development version must satisfy its own
 	// declared peer range — the repository must not test a combination
 	// outside the published contract.

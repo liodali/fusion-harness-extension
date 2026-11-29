@@ -1,37 +1,24 @@
-// Fresh-consumer install test for the M7.1 dependency contract.
+// Fresh-consumer install test for the dependency contract (Pi SDK 1.6.0
+// alignment).
 //
-// npm ignores dependency packages' overrides, so the codemode override in
-// this repository's package.json only protects the checkout itself. What a
-// consumer gets is decided by the consumer's own install, and that is what
-// this fixture exercises, from fresh temporary consumer directories.
+// The 1.0.x-era override is gone: pi-coding-agent 1.6.0 and pi-durable 1.6.0
+// pin their @earendil-works dependencies exactly, so an unguided consumer
+// install cannot drift onto an incompatible codemode or chord copy. What this
+// fixture exercises is that verified configuration, from fresh temporary
+// consumer directories with no override of any kind:
+//
+// 1. bun install, unguided — asserted: the install succeeds, the import
+//    chain works (the extension root, the durable backend pivot, and
+//    pi-coding-agent itself), every shipped asset is present, and every
+//    pi-codemode copy in the tree is the exact 1.6.0 pin carrying the
+//    released symbol.
+// 2. npm install, unguided — asserted with the same rule.
 //
 // The fusion package is installed from a packed tarball, not from `file:<dir>`:
 // npm symlinks directory dependencies, so a file: directory install would make
-// every import resolve through this repository's own node_modules — masked by
-// this repo's dev override — and the consumer tree would never be tested at
-// all. A tarball install gives both managers a real copy inside the consumer.
-//
-// Scenarios:
-// 1. bun install, guided by the documented consumer override (~1.0.3) —
-//    asserted: the tree must only carry codemode copies from the compatible
-//    1.0.x window (pi-coding-agent 1.0.3 declares pi-codemode ^1.0.3 while
-//    its own dist needs symbols only the 1.0.x line carries — an upstream
-//    boundary), each copy must still carry the released symbol, and the
-//    import chain must work.
-// 2. npm install, guided by the documented consumer override (~1.0.3) —
-//    asserted with the same rule: the consumer override is the supported
-//    way to constrain this transitive range on npm (npm does not shape its
-//    tree from an optional peer when a fresh consumer also installs the Pi
-//    stack — measured).
-// 3. bun install, unguided — recorded, not asserted: bun ignores packages'
-//    overrides and does not shape versions from optional peers, so an
-//    unguided bun consumer resolves pi-codemode 1.4.0 and importing the
-//    Pi-side chain crashes (measured; both manager guides exist precisely
-//    for this).
-// 4. npm install, unguided — recorded, not asserted: under the current
-//    registry state npm resolves inside the window for this consumer shape
-//    (fusion's optional ~1.0.3 peer participates in the placement); if
-//    upstream or the registry change someday, the recorded row flips.
+// every import resolve through this repository's own node_modules and the
+// consumer tree would never be tested at all. A tarball install gives both
+// managers a real copy inside the consumer.
 //
 // All import probes run bun: the package publishes TypeScript sources for
 // Bun-native hosts (the Pi harness and the OpenCode plugin runtime), so a
@@ -48,17 +35,16 @@ import { writeArtifact } from "./artifact.mjs";
 
 const repo = resolve(import.meta.dirname, "../..");
 
-const manifest = (tarball, override) => ({
+/** The 1.6.0 stack, installed with no override: the verified configuration. */
+const manifest = (tarball) => ({
 	name: "fusion-consumer-probe",
 	private: true,
 	type: "module",
 	dependencies: {
-		"@earendil-works/chord": "1.0.3",
-		"@earendil-works/pi-coding-agent": "1.0.3",
-		"@earendil-works/pi-durable": "1.0.3",
+		"@earendil-works/pi-coding-agent": "1.6.0",
+		"@earendil-works/pi-durable": "1.6.0",
 		"fusion-harness-extension": `file:${tarball}`,
 	},
-	...(override ? { overrides: { "@earendil-works/pi-codemode": override } } : {}),
 });
 
 async function codemodeCopies(consumerDir) {
@@ -117,17 +103,16 @@ async function describeCopy(consumerDir, packageDir) {
 		const pkg = JSON.parse(await readFile(join(packageDir, "package.json"), "utf8"));
 		base.version = pkg.version;
 		const declarations = await readFile(join(packageDir, "dist/declarations.js"), "utf8");
-		base.carriesSymbol = declarations.includes("MCP_TYPESCRIPT_PREAMBLE");
+		base.carriesSymbol = declarations.includes("toCodemodeIdentifier");
 	} catch {}
 	return base;
 }
 
 async function importProbe(consumerDir) {
 	// Two pivots, deliberately: the root entry (the extension default export)
-	// alone passes everywhere — pi-coding-agent's incompatible codemode
-	// imports only break when that chain itself evaluates, so the probe also
-	// imports the durable/executor backend pivot and finally pi-coding-agent
-	// itself, the exact evaluation that fails in an unguided tree.
+	// alone passes everywhere — a broken transitive chain only surfaces when
+	// that chain itself evaluates, so the probe also imports the
+	// durable/executor backend pivot and finally pi-coding-agent itself.
 	const script = [
 		"const suffix = 'IMPORT-PASS';",
 		"const m = await import('fusion-harness-extension');",
@@ -153,14 +138,14 @@ const packTarball = async () => {
 	return join(dest, packed.filename);
 };
 
-async function scenario(name, { manager, override, tarball }) {
+async function scenario(name, { manager, tarball }) {
 	const consumerDir = await mkdtemp(join(tmpdir(), "fusion-consumer-"));
 	try {
 		const tarballPath = await (async () => {
 			await copyFile(tarball, join(consumerDir, "fusion.tgz"));
 			return join(consumerDir, "fusion.tgz");
 		})();
-		await writeFile(join(consumerDir, "package.json"), `${JSON.stringify(manifest(tarballPath, override), null, 2)}\n`);
+		await writeFile(join(consumerDir, "package.json"), `${JSON.stringify(manifest(tarballPath), null, 2)}\n`);
 		const installer = manager === "bun" ? ["bun", ["install"]] : ["npm", ["install", "--no-audit", "--no-fund", "--loglevel=error"]];
 		const install = spawnSync(installer[0], installer[1], { cwd: consumerDir, encoding: "utf8" });
 		const copies = await codemodeCopies(consumerDir);
@@ -169,7 +154,7 @@ async function scenario(name, { manager, override, tarball }) {
 		return {
 			name,
 			manager,
-			guided: Boolean(override),
+			guided: false,
 			installExit: install.status,
 			installNote: install.status === 0 ? "" : `${install.stdout ?? ""}${install.stderr ?? ""}`.split("\n").filter(Boolean).slice(-3).join(" | "),
 			copies,
@@ -185,11 +170,14 @@ async function scenario(name, { manager, override, tarball }) {
 const run = async () => {
 	const tarball = await packTarball();
 	const result = { checkedAt: new Date().toISOString(), tarball, scenarios: [] };
+	// The exact-pin window: pi-coding-agent 1.6.0 depends on pi-codemode 1.6.0
+	// exactly, so a healthy unguided tree carries only that version, with the
+	// released symbol.
 	const assertHealthy = (scenario) => {
 		const shippedAll = Object.values(scenario.shipped ?? {}).every(Boolean) && Object.keys(scenario.shipped ?? {}).length > 0;
 		const healthy = scenario.installExit === 0 && scenario.importOk && shippedAll
 			&& scenario.copies.length > 0
-			&& scenario.copies.every((copy) => /^1\.0\./.test(copy.version) && copy.carriesSymbol);
+			&& scenario.copies.every((copy) => copy.version === "1.6.0" && copy.carriesSymbol);
 		const shippedGaps = Object.entries(scenario.shipped ?? {}).filter(([, present]) => !present).map(([label]) => label);
 		return {
 			healthy,
@@ -197,25 +185,13 @@ const run = async () => {
 		};
 	};
 
-	const bunGuided = await scenario("bun with documented consumer override", { manager: "bun", override: "~1.0.3", tarball });
-	bunGuided.assert = assertHealthy(bunGuided);
-	result.scenarios.push(bunGuided);
-
-	if (npmAvailable()) {
-		const npmGuided = await scenario("npm with documented consumer override", { manager: "npm", override: "~1.0.3", tarball });
-		npmGuided.assert = assertHealthy(npmGuided);
-		result.scenarios.push(npmGuided);
-	}
-
-	// Recorded, not asserted: documents what an unguided consumer receives
-	// under the current registry state for each manager.
-	const bunUnguided = await scenario("bun default (unguided, recorded)", { manager: "bun", tarball });
-	bunUnguided.assert = { healthy: null, failure: "(recorded outcome, not asserted)" };
+	const bunUnguided = await scenario("bun default (unguided, the verified configuration)", { manager: "bun", tarball });
+	bunUnguided.assert = assertHealthy(bunUnguided);
 	result.scenarios.push(bunUnguided);
 
 	if (npmAvailable()) {
-		const npmUnguided = await scenario("npm default (unguided, recorded)", { manager: "npm", tarball });
-		npmUnguided.assert = { healthy: null, failure: "(recorded outcome, not asserted)" };
+		const npmUnguided = await scenario("npm default (unguided, the verified configuration)", { manager: "npm", tarball });
+		npmUnguided.assert = assertHealthy(npmUnguided);
 		result.scenarios.push(npmUnguided);
 	}
 
