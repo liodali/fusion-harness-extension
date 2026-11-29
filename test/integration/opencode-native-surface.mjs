@@ -118,11 +118,10 @@ export default {
 	const envA = isolatedEnv({ PROBE_REPORT: reportPath });
 	const serverA = await start(project, envA);
 	// Plugin activation is lazy per location: an API request for the location
-	// triggers setup, so poll agents and the report together.
+	// triggers setup, so keep requesting agents while polling the report.
 	let pluginReport;
-	let agentsBefore;
 	for (let i = 0; i < 100 && !pluginReport; i++) {
-		agentsBefore = await serverA.get("/api/agent");
+		await serverA.get("/api/agent");
 		try { pluginReport = JSON.parse(await readFile(reportPath, "utf8")); } catch {}
 		await new Promise((resolve) => setTimeout(resolve, 500));
 	}
@@ -131,7 +130,20 @@ export default {
 		await new Promise((resolve) => setTimeout(resolve, 500));
 	}
 	result.phaseA.pluginReport = pluginReport ?? "never written";
-	const before = agentsOf(agentsBefore ?? await serverA.get("/api/agent"));
+	// The 2.4.x agent registry merges its sources asynchronously (SQLite rows
+	// plus the Markdown file watcher): a read right after activation can
+	// transiently show the plugin's update over the Markdown agent, a removed
+	// Markdown agent, or a mid-replay duplicate before the sources reconcile
+	// (live-observed on the v2.4.1 CI legs; both legs fully green on retry).
+	// Poll the pinned rows 4/5 reads to their settled state instead of
+	// reading once — the same lazy-activation discipline as the report poll.
+	let before = [];
+	for (let i = 0; i < 60; i++) {
+		before = agentsOf(await serverA.get("/api/agent"));
+		const legacy = before.find((agent) => agent?.id === "probe-legacy");
+		if (legacy?.description === "Legacy markdown-defined probe agent" && before.some((agent) => agent?.id === "probe-removed") && before.some((agent) => agent?.id === "probe-created")) break;
+		await new Promise((resolve) => setTimeout(resolve, 500));
+	}
 	const createdA = before.find((agent) => agent?.id === "probe-created");
 	const legacyA = before.find((agent) => agent?.id === "probe-legacy");
 	check("agent editor has exactly list/get/default/update/remove", JSON.stringify(pluginReport?.editorMethods) === JSON.stringify(["default", "get", "list", "remove", "update"]), pluginReport?.editorMethods);
@@ -150,14 +162,16 @@ export default {
 	// path is covered by the package-load fixture against the real plugin.
 	const commandsA = commandsOf(await serverA.get("/api/command"));
 	check("plugin command is registered", commandsA.some((command) => command?.name === "probe-command"), commandsA.map((command) => command?.name));
-	// Config-watch reload: touching the plugin file replays transforms.
+	// Config-watch reload: touching the plugin file replays transforms. The
+	// replay is asynchronous on 2.4.x, so poll to the settled no-duplicate
+	// state instead of reading once.
 	const now = new Date();
 	await utimes(pluginFile, now, now);
 	let after = [];
-	for (let i = 0; i < 20; i++) {
+	for (let i = 0; i < 60; i++) {
 		await new Promise((resolve) => setTimeout(resolve, 500));
 		after = agentsOf(await serverA.get("/api/agent"));
-		if (after.some((agent) => agent?.id === "probe-created")) break;
+		if (after.filter((agent) => agent?.id === "probe-created").length === 1 && after.length === before.length) break;
 	}
 	check("reload replays transforms without duplicating agents", after.filter((agent) => agent?.id === "probe-created").length === 1 && after.length === before.length, { before: before.length, after: after.length });
 	result.phaseA = { agentsBefore: before.map((agent) => agent?.id), agentsAfter: after.map((agent) => agent?.id) };

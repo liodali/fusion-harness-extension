@@ -159,3 +159,11 @@ Fusion consumes is **additive** except one behavioral break:
    local 2.4.2 run failed a single-shot `/api/plugin` read and both passed
    on retry — so the fixture now polls the plugin listing bounded, the same
    row-2 discipline as its agent poll.
+8. **2.4.x agent-registry convergence (2026-11-29)**: the rows 4/5 semantics
+   hold in the steady state on 2.4.x, but the merged registry settles
+   asynchronously (SQLite rows plus the Markdown file watcher): reads taken
+   right after activation or a config-watch reload transiently showed the
+   plugin's update over the Markdown agent, a removed Markdown agent, or a
+   mid-replay duplicate (two CI 2.4.1 legs; both fully green on retry). The
+   native-surface fixture polls each pinned read to its settled state — the
+   row-2 discipline applied to the rows 4/5 assertions.
