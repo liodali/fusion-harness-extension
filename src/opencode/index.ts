@@ -2070,6 +2070,11 @@ export default {
 			const parsed = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version);
 			if (!parsed) return undefined;
 			const [major, minor, patch] = [Number(parsed[1]), Number(parsed[2]), Number(parsed[3])];
+			// Narrow declaration by design: the 2.4 notification-envelope fix is
+			// model-free accepted (docs/opencode-contract-matrix.md, 2.4 delta),
+			// but the documented acceptance gate requires live acceptance before
+			// the supported range widens. Until that evidence is recorded, hosts
+			// outside v2.2.3 – v2.2.5 warn with the re-pin requirement.
 			return major === 2 && minor === 2 && patch >= 3 && patch <= 5;
 		}
 		async function doctorFacts(sessionID: string): Promise<DoctorFacts> {

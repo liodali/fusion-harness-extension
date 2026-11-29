@@ -37,22 +37,17 @@ consumer directories (real tarball installs):
   (`@earendil-works/pi-agent-core`, `pi-ai`, `pi-coding-agent`, `pi-durable`,
   `pi-tui`, `typebox`). These are optional peers — the host is responsible
   for them because it *is* the Pi runtime.
-- **Compatibility constraint** (read before a fresh Pi-flavored install):
-  `@earendil-works/pi-coding-agent@1.0.3` declares
-  `@earendil-works/pi-codemode: ^1.0.3`, but its own dist needs symbols
-  (`MCP_TYPESCRIPT_PREAMBLE`) that only the 1.0.x codemode line carries.
-  Unguided resolution can pick a newer codemode and crash the Pi-side import
-  chain. **Constrain it in the consumer's own package.json** — overrides are
-  only honored where they are written:
-  ```json
-  { "overrides": { "@earendil-works/pi-codemode": "~1.0.3" } }
-  ```
-  `test:consumer-install` asserts this override green on both bun and npm and
-  additionally records the unguided outcomes per manager (bun drifts and
-  crashes today; npm currently resolves in-window because fusion's optional
-  peer participates in its placement). This range gap is an upstream issue;
-  if upstream tightens the declared range, the recorded rows turn green
-  without any change here.
+- **Verified dependency configuration** (Pi SDK 1.6.0): Fusion's Pi-side
+  peers declare `^1.6.0` and the package ships **no overrides**. The
+  1.0.x-era constraint is obsolete: `pi-coding-agent@1.6.0` and
+  `pi-durable@1.6.0` pin their `@earendil-works` dependencies exactly, so
+  an ordinary unguided install (`bun install` / `npm install`) cannot
+  drift onto an incompatible `pi-codemode` or `chord` copy — nothing to
+  add to the consumer's own package.json.
+  `test:consumer-install` asserts exactly that: fresh unguided tarball
+  installs on both bun and npm succeed, the import chain (extension,
+  durable backend, pi-coding-agent) evaluates, and every `pi-codemode`
+  copy in the tree is the exact 1.6.0 pin carrying the released symbol.
 
 ## Installing for Pi
 
@@ -64,9 +59,9 @@ consumer directories (real tarball installs):
    forms are pinned by `test:pi-load`, which loads the manifest targets
    exactly as the manifest states them and asserts the shim re-exports the
    same module.
-2. Ensure the Pi stack versions are compatible (see the codemode constraint
-   above). Development pins validated in this repository:
-   `@earendil-works/*` 1.0.3, `typebox` 1.3.27.
+2. Ensure the Pi stack versions are compatible (the 1.6 window above).
+   Development pins validated in this repository:
+   `@earendil-works/*` 1.6.0, `typebox` 1.3.27.
 3. Point every Pi process that may touch the same workspaces at the same
    ownership directory (below).
 
@@ -181,7 +176,13 @@ hand-mirrored in `src/opencode/index.ts` — there is no `@opencode-ai`
 dependency — so an OpenCode release outside this range must be re-pinned and
 its surfaces reverified (plugin tools/commands, `session.execution.*` and
 `session.text.ended` events, `session.prompt`, catalog shape) before it can
-be declared supported. The R3 wait events (`permission.asked`/`replied`,
+be declared supported. The 2.4 model-free acceptance absorbed the one
+breaking delta Fusion depends on — the subagent completion notification's
+text envelope moved from `<subagent …>` to
+`<background-result kind="subagent" …>` while the message metadata stayed
+identical; the matcher accepts both spellings. The declared range stays
+narrow until the live acceptance gate passes. The R3 wait events
+(`permission.asked`/`replied`,
 `form.created`/`replied`/`cancelled`, `session.status`/`session.idle`) were
 pinned live on v2.3.0 and are read defensively (the older
 `permission.updated` name and `permissionID` identities are accepted; an
@@ -546,7 +547,7 @@ Network/opt-in (consumes something — registry or model usage):
 
 | Check | Command |
 | --- | --- |
-| Fresh-consumer dependency contract (real installs; asserts consumer override on bun+npm) | `bun run test:consumer-install` |
+| Fresh-consumer dependency contract (real installs; asserts unguided 1.6.0 installs on bun+npm) | `bun run test:consumer-install` |
 | Full OpenCode parity workflow live (`opencode-go/glm-5.3-flash`, two runs) | `bun run test:opencode-parity` |
 | Full Pi acceptance workflow live (real Pi SDK executor/scout sessions; supervisor fixture-driven — real-worker integration, not native supervisor acceptance; `--model zai/glm-5.3-flash`, `--supervisor opencode-go/gemini-4-argon` defaults) | `bun run test:pi-parity` |
 | Pi Durable live stop, restart, and recovery (one real worker; fixture-driven supervisor) | `FUSION_PI_STOP_LIVE=1 FUSION_PI_STOP_MODEL=zai/glm-5.3-flash bun run test:pi-durable-stop-live` |

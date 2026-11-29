@@ -2778,12 +2778,18 @@ describe("/fusion-doctor command", () => {
 	});
 
 	test("a host outside the supported range warns with the re-pin fix", async () => {
+		// The declaration stays narrow until live acceptance passes: a 2.3.x or
+		// 2.4.x host is model-free accepted but still warns, and so does a
+		// never-verified newer release.
 		const { doctor, published } = await doctorHarness({ appVersion: "2.3.0", agentMode: "absent" });
 		await doctor.execute({ sessionID: "one" });
 		const text = doctorText(published);
 		expect(text).toContain("warn — Versions: Fusion fusion-harness-extension@0.1.4 | host 2.3.0 (supported v2.2.3 – v2.2.5)");
 		expect(text).toContain("re-pinned and its surfaces reverified");
 		expect(text).toContain("docs/install.md");
+		const newer = await doctorHarness({ appVersion: "2.4.1", agentMode: "absent" });
+		await newer.doctor.execute({ sessionID: "one" });
+		expect(doctorText(newer.published)).toContain("warn — Versions: Fusion fusion-harness-extension@0.1.4 | host 2.4.1 (supported v2.2.3 – v2.2.5)");
 	});
 
 	test("a configured model missing from the live catalog fails with the reused resolver's message", async () => {
