@@ -6,6 +6,7 @@ import {
 	orderThinkingLevels,
 	scoutDefaultThinkingLevel,
 	smallTaskThinkingLevel,
+	supportedThinkingLevel,
 	toAgentThinkingLevel,
 } from "../src/thinking.ts";
 
@@ -121,5 +122,39 @@ describe("smallTaskThinkingLevel", () => {
 
 	test("configured low keeps low", () => {
 		expect(smallTaskThinkingLevel("low", full)).toBe("low");
+	});
+});
+
+describe("supportedThinkingLevel", () => {
+	// GPT-6.2-shaped: a reasoning-only model with no `off`.
+	const reasoningOnly: ModelThinkingLevel[] = ["minimal", "low", "medium", "high"];
+
+	test("returns the configured level when supported", () => {
+		expect(supportedThinkingLevel("high", reasoningOnly)).toBe("high");
+		expect(supportedThinkingLevel("off", ["off"])).toBe("off");
+	});
+
+	test("clamps an unsupported off to the closest supported level", () => {
+		expect(supportedThinkingLevel("off", reasoningOnly)).toBe("minimal");
+	});
+
+	test("clamps an unsupported xhigh to the closest supported level", () => {
+		expect(supportedThinkingLevel("xhigh", reasoningOnly)).toBe("high");
+	});
+
+	test("returns the configured level when no levels are known", () => {
+		expect(supportedThinkingLevel("off", [])).toBe("off");
+	});
+});
+
+describe("smallTaskThinkingLevel with unsupported configured levels", () => {
+	const reasoningOnly: ModelThinkingLevel[] = ["minimal", "low", "medium", "high"];
+
+	test("an unsupported configured off never runs off", () => {
+		expect(smallTaskThinkingLevel("off", reasoningOnly)).toBe("minimal");
+	});
+
+	test("an unsupported configured off with only high available stays on high", () => {
+		expect(smallTaskThinkingLevel("off", ["high"])).toBe("high");
 	});
 });

@@ -9,12 +9,13 @@ const assistant = (text) => ({ role: "assistant", content: [{ type: "text", text
 let records = new Map(), entries = [], requested = [], submissions = 0;
 const conversation = { id: 42, entries: async () => ({ items: entries }),
 	commit: async (callback) => callback({ submissionByRequest: async (id, requestId) => { requested.push([id, requestId]); return records.get(requestId); } }),
-	submit: async () => { submissions++; throw new Error("must not submit"); }, abort: async () => {} };
+	submit: async () => { submissions++; throw new Error("must not submit"); }, abort: async () => {},
+	watch: async () => ({ value: { conversation: { id: 42 }, entries: [], docs: {} }, start: () => {}, stop: async () => {} }) };
 const harness = { inspect: async () => ({ submissions: [], tasks: [] }), conversation: async () => conversation,
 	submission: async (id) => { const record = [...records.values()].find((item) => item.id === id); return record && { wait: async () => record }; }, close: async () => {} };
 sdk("@earendil-works/pi-coding-agent", () => ({ getAgentDir: () => process.env.FUSION_PI_TEST_DIR, ModelRuntime: { create: async () => ({}) }, createAgentSession: async () => {}, DefaultResourceLoader: class {}, SessionManager: {} }));
 sdk("@earendil-works/pi-durable", () => ({ AssistantEntry: { is: (entry) => entry.kind === "assistant" }, UserEntry: { is: (entry) => entry.kind === "user" },
-	Harness: { open: async () => harness }, createRegistry: () => ({ install: () => {} }), watchEvents: async () => ({ start: () => {}, stop: async () => {} }) }));
+	Harness: { open: async () => harness }, createRegistry: () => ({ install: () => {} }) }));
 sdk("@earendil-works/pi-durable/env/node", () => ({ NodeExecutionEnv: class {} }));
 sdk("@earendil-works/pi-durable/storage/sqlite/node", () => ({ openNodeSqliteStorage: async () => ({}) }));
 sdk("@earendil-works/pi-durable/tools", () => ({ CodingTools: {} }));

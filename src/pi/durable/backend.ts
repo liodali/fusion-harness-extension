@@ -8,6 +8,7 @@ import {
 	AssistantEntry,
 	type Conversation,
 	type ConversationId,
+	type ConversationView,
 	createRegistry,
 	type Cursor,
 	type EntryRecord,
@@ -20,7 +21,6 @@ import {
 	type SubmissionId,
 	type TaskId,
 	UserEntry,
-	watchEvents,
 } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
@@ -173,17 +173,20 @@ export async function createDurableExecutorBackend(): Promise<ExecutorBackend> {
 		// never fires the event, so request the abort directly.
 		signal?.addEventListener("abort", abortExecutor, { once: true });
 		if (signal?.aborted) abortExecutor();
-		let stream: Awaited<ReturnType<typeof watchEvents>> | undefined;
+		// The structural watch (entries window plus the `pi.live` document) is
+		// the 1.6 event surface: the acquisition view seeds the mapper's
+		// baselines, and each later revision diffs into progress events.
+		let stream: Awaited<ReturnType<Conversation["watch"]>> | undefined;
 		let record: SettledSubmissionRecord;
 		try {
-			stream = await watchEvents(harness, conversation.id, BACKGROUND_CONTEXT);
-			stream.start(async (events) => {
-				for (const event of events) {
-					for (const mapped of map(event)) {
-						try {
-							onEvent?.(mapped);
-						} catch {}
-					}
+			stream = await conversation.watch(BACKGROUND_CONTEXT);
+			map(stream.value as ConversationView);
+			stream.start(async (call) => {
+				if (call.kind !== "value") return;
+				for (const event of map(call.value)) {
+					try {
+						onEvent?.(event);
+					} catch {}
 				}
 			});
 			// Cancellation during subscription setup must never create a

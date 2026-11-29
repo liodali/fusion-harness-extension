@@ -1,4 +1,5 @@
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
 import {
 	defineDoc,
 	defineExtension,
@@ -6,6 +7,7 @@ import {
 	type Extension,
 	type ToolExecutionApi,
 	type ToolExecutionResult,
+	type ToolPark,
 } from "@earendil-works/pi-durable";
 import { createReadTool } from "@earendil-works/pi-durable/tools";
 import { Type } from "typebox";
@@ -18,6 +20,8 @@ export const scoutCallsDoc = defineDoc({
 	history: "latest",
 	fork: "initial",
 	initial: () => ({ count: 0, max: 0 }),
+	// A tiny counter: every change is a complete base, never a delta chain.
+	checkpointWhen: () => true,
 });
 
 const CAP_REFUSAL = "Tool call limit reached. Answer now with what you have.";
@@ -35,15 +39,23 @@ async function capCheck(
 	return scoutCapDecision(count, max);
 }
 
-async function withCap(
+/** A capped call either runs the wrapped tool's own result — park included,
+ * preserved exactly — or refuses with a plain error result whose details are
+ * absent, so it stays assignable to every wrapped details type. */
+const textResult = (text: string, isError = false): ToolExecutionResult<never> => ({
+	output: [{ type: "text", text }],
+	...(isError ? { isError: true } : {}),
+});
+
+async function withCap<R extends ToolExecutionResult<JsonValue> | ToolPark<JsonValue>>(
 	api: ToolExecutionApi,
 	context: Context,
-	run: () => Promise<ToolExecutionResult>,
-): Promise<ToolExecutionResult> {
+	run: () => Promise<R>,
+): Promise<R | ToolExecutionResult<never>> {
 	const decision = await capCheck(api, context);
 	if (decision === "allow") return run();
 	return {
-		content: [{ type: "text", text: CAP_REFUSAL }],
+		output: [{ type: "text", text: CAP_REFUSAL }],
 		isError: true,
 		...(decision === "terminate" ? { control: { terminate: true as const } } : {}),
 	};
@@ -67,7 +79,7 @@ const grep = defineTool({
 		return withCap(api, context, async () => {
 			const env = api.env;
 			if (!env) {
-				return { content: [{ type: "text", text: NO_ENV }], isError: true };
+				return textResult(NO_ENV, true);
 			}
 			const agent = await api.agent(context);
 			const result = await env.exec(
@@ -80,16 +92,13 @@ const grep = defineTool({
 					result.error.code === "spawn_error"
 						? "ripgrep (rg) is required for the durable scout"
 						: result.error.message;
-				return { content: [{ type: "text", text: message }], isError: true };
+				return textResult(message, true);
 			}
 			if (result.value.exitCode === 1) {
-				return { content: [{ type: "text", text: NO_MATCHES }] };
+				return textResult(NO_MATCHES);
 			}
 			if (result.value.exitCode !== 0) {
-				return {
-					content: [{ type: "text", text: `rg exited with code ${result.value.exitCode}.` }],
-					isError: true,
-				};
+				return textResult(`rg exited with code ${result.value.exitCode}.`, true);
 			}
 			return {};
 		});
@@ -109,7 +118,7 @@ const find = defineTool({
 		return withCap(api, context, async () => {
 			const env = api.env;
 			if (!env) {
-				return { content: [{ type: "text", text: NO_ENV }], isError: true };
+				return textResult(NO_ENV, true);
 			}
 			const agent = await api.agent(context);
 			const result = await env.exec(
@@ -122,16 +131,13 @@ const find = defineTool({
 					result.error.code === "spawn_error"
 						? "ripgrep (rg) is required for the durable scout"
 						: result.error.message;
-				return { content: [{ type: "text", text: message }], isError: true };
+				return textResult(message, true);
 			}
 			if (result.value.exitCode === 1) {
-				return { content: [{ type: "text", text: NO_MATCHES }] };
+				return textResult(NO_MATCHES);
 			}
 			if (result.value.exitCode !== 0) {
-				return {
-					content: [{ type: "text", text: `rg exited with code ${result.value.exitCode}.` }],
-					isError: true,
-				};
+				return textResult(`rg exited with code ${result.value.exitCode}.`, true);
 			}
 			return {};
 		});
@@ -150,11 +156,11 @@ const ls = defineTool({
 		return withCap(api, context, async () => {
 			const env = api.env;
 			if (!env) {
-				return { content: [{ type: "text", text: NO_ENV }], isError: true };
+				return textResult(NO_ENV, true);
 			}
 			const result = await env.listDir(input.path ?? ".", context);
 			if (!result.ok) {
-				return { content: [{ type: "text", text: result.error.message }], isError: true };
+				return textResult(result.error.message, true);
 			}
 			const names = result.value
 				.map((entry) => (entry.kind === "directory" ? `${entry.name}/` : entry.name))

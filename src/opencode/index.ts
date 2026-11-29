@@ -27,7 +27,7 @@ import type { WorkerConfig, WorkerHandle, WorkerModelConfig, WorkerTurnRequest, 
 import { terminalExecutorStatus } from "../core/worker.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { WorkspaceSnapshot } from "../workspace/evidence.ts";
-/** The official server plugin contract (`@opencode/plugin`, pinned 2.3.0).
+/** The official server plugin contract (`@opencode/plugin`, pinned 2.4.1).
  * The official TUI side is typed directly in `src/opencode/tui.ts`; the server
  * side keeps the documented `PluginContext` boundary view (below) and validates
  * the official contract through the derived type checks further down
@@ -304,11 +304,22 @@ interface Run {
 		if (message.type !== "synthetic" || message.description !== description || !message.metadata || typeof message.metadata !== "object") continue;
 		const metadata = message.metadata as Record<string, unknown>;
 		if (metadata.source !== "subagent" || metadata.childID !== childID || metadata.agent !== agent || (metadata.state !== "completed" && metadata.state !== "error" && metadata.state !== "cancelled") || typeof message.text !== "string") continue;
-		const prefix = `<subagent sessionID="${childID}" state="${metadata.state}" description="${description}">\n`;
-		const suffix = "\n</subagent>";
-		if (!message.text.startsWith(prefix) || !message.text.endsWith(suffix)) continue;
-		const output = message.text.slice(prefix.length, -suffix.length);
-		return { state: metadata.state, output };
+		// The host renamed the text envelope between 2.3.x and 2.4.x: the
+		// synthetic message's metadata is identical, but the text moved from
+		// `<subagent sessionID=… state=… description=…>…</subagent>` to
+		// `<background-result kind="subagent" sessionID=… state=… description=…>…</background-result>`
+		// (live-captured on v2.4.1). Both spellings are accepted so one build
+		// serves the supported range; the metadata identity above stays the
+		// authoritative match.
+		const envelopes: readonly [prefix: string, suffix: string][] = [
+			[`<subagent sessionID="${childID}" state="${metadata.state}" description="${description}">\n`, "\n</subagent>"],
+			[`<background-result kind="subagent" sessionID="${childID}" state="${metadata.state}" description="${description}">\n`, "\n</background-result>"],
+		];
+		for (const [prefix, suffix] of envelopes) {
+			if (!message.text.startsWith(prefix) || !message.text.endsWith(suffix)) continue;
+			const output = message.text.slice(prefix.length, -suffix.length);
+			return { state: metadata.state, output };
+		}
 	}
 	throw new Error("No matching completion notification yet. Retry reconciliation if it arrives; otherwise inspect the worker and workspace, then explicitly resolve ownership after confirming the worker has stopped.");
 }
@@ -897,6 +908,32 @@ export default {
 			return report;
 		}
 		const storageKey = `run/${createHash("sha256").update(ctx.location.directory).digest("hex")}`;
+		/** The saved model preference, validated against the live catalog
+		 * before a fresh executor handle adopts it: a variant the model no
+		 * longer carries (or a model removed from the catalog) must not be
+		 * restored silently — the host would drop or normalize the variant and
+		 * the run would report a configuration it never ran. Every fresh run
+		 * revalidates and no verdict is cached, so an initially empty or
+		 * unavailable catalog cannot permanently bypass later checks and an
+		 * initially incomplete catalog cannot permanently reject a valid
+		 * preference. A transient catalog outcome — an empty list or a failed
+		 * read — answers permissively for this call only (the host's own
+		 * submission validation then fails loudly). */
+		const storedPreferenceValid = async (model: WorkerModelConfig): Promise<boolean> => {
+			try {
+				const models = await hostModels();
+				if (models.length === 0) return true;
+				const entry = models.find((candidate) => candidate.providerID === model.provider && (candidate.id === model.modelId || candidate.modelID === model.modelId));
+				if (!entry || entry.enabled === false) return false;
+				if (model.variant !== undefined) {
+					const variants = (entry.variants ?? []).map((candidate) => typeof candidate?.id === "string" ? candidate.id : "").filter(Boolean);
+					if (!variants.includes(model.variant)) return false;
+				}
+				return true;
+			} catch {
+				return true;
+			}
+		};
 		async function makeRun(sessionID: string, record?: RunManifest): Promise<Run> {
 			const toolContexts = new WeakMap<WorkerHandle, ToolContext>();
 			const workerOwner = { harness: "opencode", supervisorId: sessionID, workspace };
@@ -922,8 +959,15 @@ export default {
 			const runId = record?.runId ?? randomUUID();
 			const reference = record?.worker;
 			// A configured model reaches the executor handle at creation; the scout
-			// role reads it per call from the run record.
+			// role reads it per call from the run record. A saved preference is
+			// revalidated against the live catalog first: a stale variant or
+			// removed model refuses loudly instead of being restored silently.
+			// Every fresh run revalidates against the live catalog — no verdict
+			// survives across runs.
 			const model = record ? record.model : preferredModel;
+			if (!record && model && !(await storedPreferenceValid(model))) {
+				throw new Error(`The saved Fusion executor model ${model.provider}/${model.modelId}${model.variant ? ` (variant ${model.variant})` : ""} is no longer offered by this host's catalog. Re-run /fusion-config (or the fusion_configure tool) to select a valid model; no executor was started.`);
+			}
 			const config: WorkerConfig = { role: "executor", ...(model ? { model } : {}) };
 			const handle = record?.pending ? await runtime.restorePending(workerOwner, config, { runId, requestId: record.pending.requestId }, reference) : reference ? await runtime.open(reference, config) : await runtime.create(workerOwner, config);
 			if (record?.pending) controller.setPending({ action: record.pending.action, requestId: record.pending.requestId });
@@ -1188,6 +1232,12 @@ export default {
 				const confirmed = (): boolean => current.state === "confirmed";
 				if (confirmed()) continue;
 				if (!record) scouts = [...scouts, current];
+				// The scope is visible on the stop record the moment a record
+				// joins it, before any interruption attempt: an interrupted
+				// foreground call settles in the scout tool's catch while this
+				// loop is still awaiting delivery, and its disposition
+				// classification reads the scout's stop record from here.
+				if (stop.scouts !== scouts) stop.scouts = scouts;
 				// A queued record adopts its published child reference here, so a
 				// later stop or the bus can send and confirm its delivery.
 				if (record && !record.childSessionID && candidate.childSessionID) record.childSessionID = candidate.childSessionID;
@@ -2026,6 +2076,11 @@ export default {
 			const parsed = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version);
 			if (!parsed) return undefined;
 			const [major, minor, patch] = [Number(parsed[1]), Number(parsed[2]), Number(parsed[3])];
+			// Narrow declaration by design: the 2.4 notification-envelope fix is
+			// model-free accepted (docs/opencode-contract-matrix.md, 2.4 delta),
+			// but the documented acceptance gate requires live acceptance before
+			// the supported range widens. Until that evidence is recorded, hosts
+			// outside v2.2.3 – v2.2.5 warn with the re-pin requirement.
 			return major === 2 && minor === 2 && patch >= 3 && patch <= 5;
 		}
 		async function doctorFacts(sessionID: string): Promise<DoctorFacts> {
@@ -2736,18 +2791,35 @@ export default {
 						if (requestStarted && handle && run.runtime.status(handle).backgroundPending) transferTurnWaitToChild(run, handle.reference?.id);
 						addActiveTime(runBudget(run), commitBudgetClock(run) ?? 0);
 						disarmBudgetTimer(run);
-						// A failed native invocation may already have created a child.
-						// Retain its intent without guessing a reference from the host's
-						// session list: another scout's terminal event must never settle
-						// this request. Only request-bound evidence or explicit operator
-						// resolution can lift the childless record.
-						if (requestStarted) {
-							const intent = readScoutPending(run.adapterData?.fusionScoutPending);
-							if (intent && !intent.childSessionID) {
-								message = `${message} The submission's outcome is unresolved; new scout work stays blocked until exact request evidence is available or the operator resolves the record (/fusion-clean resolve-unproven-scout).`;
+						// v2.2.x pins never background a foreground subagent (matrix
+						// row 7): when a stop interrupts the child, the host resolves
+						// the call as a native error naming the cancelled child. A
+						// stop that engaged this exact scout plus the child identity
+						// make that error the stop's terminal evidence — adopt the
+						// cancelled disposition as the call's result, exactly as the
+						// backgrounded path adopts the row-12 notification. The stop
+						// manager's scout record still confirms independently from the
+						// child's terminal event, so nothing else is settled here.
+						const stoppedChildID = handle?.reference?.id;
+						const stopRecord = readExecutorStop(run.adapterData?.fusionStop);
+						const stopEngagedThisScout = stopRecord !== undefined && stopRecord.scouts?.some((entry) => entry.requestId === requestId) === true;
+						if (requestStarted && stopEngagedThisScout && stoppedChildID !== undefined && message === `Subagent cancelled (sessionID: ${stoppedChildID})`) {
+							const adopted = formatScoutResponse({ status: "cancelled", text: "", errorMessage: undefined, capped: false, usage: undefined });
+							response = { content: adopted.text, metadata: { childSessionID: stoppedChildID, status: "cancelled", capped: false, questions: questions.length } };
+						} else {
+							// A failed native invocation may already have created a child.
+							// Retain its intent without guessing a reference from the host's
+							// session list: another scout's terminal event must never settle
+							// this request. Only request-bound evidence or explicit operator
+							// resolution can lift the childless record.
+							if (requestStarted) {
+								const intent = readScoutPending(run.adapterData?.fusionScoutPending);
+								if (intent && !intent.childSessionID) {
+									message = `${message} The submission's outcome is unresolved; new scout work stays blocked until exact request evidence is available or the operator resolves the record (/fusion-clean resolve-unproven-scout).`;
+								}
 							}
+							response = { content: `Fusion scout failed: ${message}`, metadata: { error: message } };
 						}
-						response = { content: `Fusion scout failed: ${message}`, metadata: { error: message } };
 					} finally {
 						context.signal.removeEventListener("abort", onAbort);
 						activeScout = undefined;

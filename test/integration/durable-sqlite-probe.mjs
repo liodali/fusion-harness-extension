@@ -11,7 +11,18 @@ const root = process.env.PI_CODING_AGENT_DIR;
 if (!root) throw new Error("Missing isolated Pi directory");
 await mkdir(join(root, "fusion"), { recursive: true });
 const storage = await openNodeSqliteStorage(join(root, "fusion/durable.sqlite"));
-const harness = await Harness.open(storage, { models: {}, registry: createRegistry() }, BACKGROUND_CONTEXT);
+// 1.6 binds every Models method at Harness construction (client identity), so
+// the no-model fixture needs a complete no-op surface.
+const noop = async () => undefined;
+const fakeModels = {
+	getProviders: () => [], getProvider: () => undefined, getModels: () => [], getModel: () => undefined,
+	getModelsOfType: () => [], getModelOfType: () => undefined, getAllModels: () => [],
+	refresh: noop, checkAuth: noop, getAvailable: noop, getAvailableOfType: noop, getAllAvailable: noop,
+	getAuth: noop, login: noop, logout: noop, stream: noop, complete: noop, streamSimple: noop,
+	completeSimple: noop, streamDeferred: noop, completeDeferred: noop, cancelDeferred: noop,
+	setProvider: () => {}, deleteProvider: () => {}, clearProviders: () => {},
+};
+const harness = await Harness.open(storage, { models: fakeModels, registry: createRegistry() }, BACKGROUND_CONTEXT);
 const conversation = await harness.createConversation({ ownership: { kind: "ownerless" } }, BACKGROUND_CONTEXT);
 const usage = { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 3, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 await conversation.commit(async (tx) => {

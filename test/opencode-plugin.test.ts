@@ -867,6 +867,84 @@ describe("OpenCode Fusion plugin", () => {
 		} finally { host?.close(); await rm(root, { recursive: true, force: true }); }
 	});
 
+	test("a saved model preference with a stale variant is refused loudly, not silently restored", async () => {
+		const tools = new Map<string, Tool>();
+		const storage = memoryStorage();
+		const nativeInputs: { agent?: string; model?: string }[] = [];
+		const executorReport = '```json\n{"status":"done","summary":"ok","checks":[],"files_changed":[],"blockers":[]}\n```';
+		// The catalog once offered variant "low"; it no longer does.
+		const catalog = { list: async () => ({ data: [
+			{ providerID: "prov", id: "executor-model", name: "Executor Model", status: "active", enabled: true, variants: [{ id: "high" }], cost: [{ input: 1, output: 3 }], time: { released: 1750000000000 } },
+		] }) };
+		const makeContext = (): TestContext => ({ location: { directory: "/workspace" }, model: catalog, session: { context: async () => [], hook: async () => {} }, tool: {
+			hook: async () => {}, list: async () => [{ id: "subagent", execute: async (input) => {
+				nativeInputs.push({ agent: input.agent, model: input.model });
+				return { output: { sessionID: input.agent === "fusion-scout" ? "scout" : "child", status: "completed", output: input.agent === "fusion-scout" ? "answer" : executorReport } };
+			} }],
+			transform: async (callback) => { callback({ add: (tool) => tools.set(tool.name, tool) }); },
+		} });
+		await storage.set(`model/${createHash("sha256").update("/workspace").digest("hex")}`, { provider: "prov", modelId: "executor-model", variant: "low" });
+		await setupTest(makeContext(), storage);
+		// A fresh run refuses to adopt the stale stored variant instead of
+		// letting the host silently drop or normalize it.
+		await expect(tools.get("fusion_delegate")!.execute({ action: "execute", brief: "build" }, context("one"))).rejects.toThrow("no longer offered by this host's catalog");
+		expect(nativeInputs).toHaveLength(0);
+		// A catalog that cannot be answered leaves the preference in place:
+		// the host's own submission validation then fails loudly.
+		const unavailable = { list: async () => { throw new Error("catalog unreachable"); } };
+		const toolsB = new Map<string, Tool>();
+		await setupTest({
+			...makeContext(),
+			model: unavailable,
+			tool: {
+				hook: async () => {},
+				list: async () => [{ id: "subagent", execute: async () => ({ output: { sessionID: "child", status: "completed", output: executorReport } }) }],
+				transform: async (callback) => { callback({ add: (tool) => toolsB.set(tool.name, tool) }); },
+			},
+		} as TestContext, storage);
+		const delegated = await toolsB.get("fusion_delegate")!.execute({ action: "execute", brief: "build" }, context("one"));
+		expect(delegated.content).toContain("done");
+	});
+
+	test("a saved model preference for a removed model is refused loudly", async () => {
+		const tools = new Map<string, Tool>();
+		const storage = memoryStorage();
+		const catalog = { list: async () => ({ data: [
+			{ providerID: "prov", id: "other-model", status: "active", enabled: true, cost: [{ output: 3 }] },
+		] }) };
+		await storage.set(`model/${createHash("sha256").update("/workspace").digest("hex")}`, { provider: "prov", modelId: "gone-model" });
+		await setupTest({ location: { directory: "/workspace" }, model: catalog, session: { context: async () => [], hook: async () => {} }, tool: {
+			hook: async () => {}, list: async () => [{ id: "subagent", execute: async () => ({ output: { sessionID: "child", status: "completed", output: "x" } }) }],
+			transform: async (callback) => { callback({ add: (tool) => tools.set(tool.name, tool) }); },
+		} }, storage);
+		await expect(tools.get("fusion_delegate")!.execute({ action: "execute", brief: "build" }, context("one"))).rejects.toThrow("no longer offered");
+	});
+
+	test("a transient catalog answer is never cached: a recovered catalog revalidates the preference", async () => {
+		const tools = new Map<string, Tool>();
+		const storage = memoryStorage();
+		const executorReport = '```json\n{"status":"done","summary":"ok","checks":[],"files_changed":[],"blockers":[]}\n```';
+		// The catalog starts empty (it cannot answer), then recovers without
+		// the saved variant. An answer permissive on the empty catalog must
+		// not persist: the next fresh run revalidates against the live catalog.
+		let data: { providerID: string; id: string; name: string; status: string; enabled: boolean; variants: { id: string }[]; cost: { input: number; output: number }[]; time: { released: number } }[] = [];
+		const catalog = { list: async () => ({ data }) };
+		const makeContext = (): TestContext => ({ location: { directory: "/workspace" }, model: catalog, session: { context: async () => [], hook: async () => {} }, tool: {
+			hook: async () => {},
+			list: async () => [{ id: "subagent", execute: async (input) => ({ output: { sessionID: input.agent === "fusion-scout" ? "scout" : "child", status: "completed", output: input.agent === "fusion-scout" ? "answer" : executorReport } }) }],
+			transform: async (callback) => { callback({ add: (tool) => tools.set(tool.name, tool) }); },
+		} });
+		await storage.set(`model/${createHash("sha256").update("/workspace").digest("hex")}`, { provider: "prov", modelId: "executor-model", variant: "low" });
+		await setupTest(makeContext(), storage);
+		const first = await tools.get("fusion_delegate")!.execute({ action: "execute", brief: "build" }, context("one"));
+		expect(first.content).toContain("done");
+		await tools.get("fusion_reset")!.execute({}, context("one"));
+		data = [
+			{ providerID: "prov", id: "executor-model", name: "Executor Model", status: "active", enabled: true, variants: [{ id: "high" }], cost: [{ input: 1, output: 3 }], time: { released: 1750000000000 } },
+		];
+		await expect(tools.get("fusion_delegate")!.execute({ action: "execute", brief: "build" }, context("one"))).rejects.toThrow("no longer offered by this host's catalog");
+	});
+
 	test("configures a catalog-validated executor model that reaches scout and executor submissions", async () => {
 		const tools = new Map<string, Tool>();
 		const storage = memoryStorage();
@@ -2700,12 +2778,18 @@ describe("/fusion-doctor command", () => {
 	});
 
 	test("a host outside the supported range warns with the re-pin fix", async () => {
+		// The declaration stays narrow until live acceptance passes: a 2.3.x or
+		// 2.4.x host is model-free accepted but still warns, and so does a
+		// never-verified newer release.
 		const { doctor, published } = await doctorHarness({ appVersion: "2.3.0", agentMode: "absent" });
 		await doctor.execute({ sessionID: "one" });
 		const text = doctorText(published);
 		expect(text).toContain("warn — Versions: Fusion fusion-harness-extension@0.1.4 | host 2.3.0 (supported v2.2.3 – v2.2.5)");
 		expect(text).toContain("re-pinned and its surfaces reverified");
 		expect(text).toContain("docs/install.md");
+		const newer = await doctorHarness({ appVersion: "2.4.1", agentMode: "absent" });
+		await newer.doctor.execute({ sessionID: "one" });
+		expect(doctorText(newer.published)).toContain("warn — Versions: Fusion fusion-harness-extension@0.1.4 | host 2.4.1 (supported v2.2.3 – v2.2.5)");
 	});
 
 	test("a configured model missing from the live catalog fails with the reused resolver's message", async () => {
@@ -2993,6 +3077,52 @@ describe("owned executor stop", () => {
 		expect(stop.scouts?.[0]).toMatchObject({ state: "failed", error: "host interrupt rejected" });
 		const status = JSON.parse((await tools.get("fusion_status")!.execute({}, context("one"))).content);
 		expect(status.stop.scouts[0]).toMatchObject({ state: "failed", error: "host interrupt rejected" });
+	});
+
+	test("a foreground 2.2.x-style scout cancellation adopts the stop's cancelled disposition", async () => {
+		// On the 2.2.x pins a foreground subagent never backgrounds (matrix row
+		// 7): an interrupted call resolves as a native error naming the
+		// cancelled child. A stop that engaged this exact scout makes that
+		// error the stop's terminal evidence — the tool result reports the
+		// adopted cancelled outcome, never the generic failure.
+		const tools = new Map<string, Tool>();
+		let entered!: () => void;
+		let rejectNative: ((error: Error) => void) | undefined;
+		const ready = new Promise<void>((resolve) => { entered = resolve; });
+		await setupTest({ location: { directory: "/workspace" },
+			session: { context: async () => [], hook: async () => {}, synthetic: async () => {}, interrupt: async ({ sessionID }) => { rejectNative?.(new Error(`Subagent cancelled (sessionID: ${sessionID})`)); } },
+			tool: { hook: async () => {}, list: async () => [{ id: "subagent", execute: async (_input, ctx) => { await ctx.progress({ sessionID: "scout-child" }); entered(); return await new Promise((_resolve, reject) => { rejectNative = reject; }); } }], transform: async (callback) => { callback({ add: (tool) => tools.set(tool.name, tool) }); } },
+		});
+		const scouting = tools.get("fusion_scout")!.execute({ questions: ["Where?"] }, context("one"));
+		await ready;
+		await tick();
+		await tools.get("fusion_stop")!.execute({ reason: "Stop the 2.2-style scout" }, context("one"));
+		const result = await scouting;
+		expect(result.metadata).toMatchObject({ childSessionID: "scout-child", status: "cancelled" });
+		expect(result.content).toContain("cancelled");
+		expect(result.content).not.toContain("Fusion scout failed");
+	});
+
+	test("a foreign child cancellation never adopts the stop disposition", async () => {
+		// The classification is exact-identity: a native error naming another
+		// child (or arriving without a stop that engaged this scout) keeps the
+		// generic failure path.
+		const tools = new Map<string, Tool>();
+		let entered!: () => void;
+		let rejectNative: ((error: Error) => void) | undefined;
+		const ready = new Promise<void>((resolve) => { entered = resolve; });
+		await setupTest({ location: { directory: "/workspace" },
+			session: { context: async () => [], hook: async () => {}, synthetic: async () => {}, interrupt: async () => { rejectNative?.(new Error("Subagent cancelled (sessionID: other-child)")); } },
+			tool: { hook: async () => {}, list: async () => [{ id: "subagent", execute: async (_input, ctx) => { await ctx.progress({ sessionID: "scout-child" }); entered(); return await new Promise((_resolve, reject) => { rejectNative = reject; }); } }], transform: async (callback) => { callback({ add: (tool) => tools.set(tool.name, tool) }); } },
+		});
+		const scouting = tools.get("fusion_scout")!.execute({ questions: ["Where?"] }, context("one"));
+		await ready;
+		await tick();
+		await tools.get("fusion_stop")!.execute({ reason: "Stop the scout" }, context("one"));
+		const result = await scouting;
+		expect(result.metadata).not.toHaveProperty("status");
+		expect(result.content).toContain("Fusion scout failed");
+		expect(result.content).toContain("Subagent cancelled (sessionID: other-child)");
 	});
 
 	test("a scout interruption that times out stays requested, never acknowledged", async () => {
@@ -3974,6 +4104,10 @@ describe("backgrounded scouts adopt their exact completion (C4)", () => {
 	test("the notification matcher never adopts foreign evidence", () => {
 		const exact = { type: "synthetic", description: "Fusion scout q", metadata: { source: "subagent", childID: "child", agent: "fusion-scout", state: "completed" }, text: '<subagent sessionID="child" state="completed" description="Fusion scout q">\nanswer\n</subagent>' };
 		expect(notificationResult([exact], "child", "Fusion scout q", "fusion-scout")).toEqual({ state: "completed", output: "answer" });
+		// The 2.4.x host renamed the text envelope; the metadata identity is
+		// unchanged and must adopt identically (live-captured on v2.4.1).
+		const renamed = { ...exact, text: '<background-result kind="subagent" sessionID="child" state="completed" description="Fusion scout q">\nanswer\n</background-result>' };
+		expect(notificationResult([renamed], "child", "Fusion scout q", "fusion-scout")).toEqual({ state: "completed", output: "answer" });
 		// A wrong child, agent, description, source, state, or wrapper is foreign.
 		expect(() => notificationResult([{ ...exact, metadata: { ...exact.metadata, childID: "other" } }], "child", "Fusion scout q", "fusion-scout")).toThrow();
 		expect(() => notificationResult([{ ...exact, metadata: { ...exact.metadata, agent: "fusion-executor" } }], "child", "Fusion scout q", "fusion-scout")).toThrow();
@@ -3982,6 +4116,9 @@ describe("backgrounded scouts adopt their exact completion (C4)", () => {
 		expect(() => notificationResult([{ ...exact, metadata: { ...exact.metadata, state: "running" } }], "child", "Fusion scout q", "fusion-scout")).toThrow();
 		expect(() => notificationResult([{ ...exact, text: "unwrapped" }], "child", "Fusion scout q", "fusion-scout")).toThrow();
 		expect(() => notificationResult([], "child", "Fusion scout q", "fusion-scout")).toThrow();
+		// A renamed wrapper with mismatched identity is still foreign.
+		expect(() => notificationResult([{ ...renamed, metadata: { ...renamed.metadata, childID: "other" } }], "child", "Fusion scout q", "fusion-scout")).toThrow();
+		expect(() => notificationResult([{ ...renamed, metadata: { ...renamed.metadata, state: "error" } }], "child", "Fusion scout q", "fusion-scout")).toThrow();
 	});
 
 	test("a backgrounded scout adopts the answer that arrives before the wait settles", async () => {

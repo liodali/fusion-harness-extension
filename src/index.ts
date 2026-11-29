@@ -95,6 +95,7 @@ import {
 	orderThinkingLevels,
 	scoutDefaultThinkingLevel,
 	smallTaskThinkingLevel,
+	supportedThinkingLevel,
 } from "./thinking.ts";
 import { createThrottle } from "./throttle.ts";
 import { normalizeTaskSize } from "./core/task-size.ts";
@@ -818,7 +819,11 @@ export default function (pi: ExtensionAPI) {
 	function launchExecutor(ctx: ExtensionContext): void {
 		const model = state.executorModel;
 		if (!model) return;
-		const thinking = state.executorThinking;
+		// The executor session's thinking level is validated here: the host
+		// session constructor would clamp an unsupported level (GPT-6.2 has no
+		// `off`) silently, hiding the mismatch from the operator and the
+		// status report.
+		const thinking = supportedThinkingLevel(state.executorThinking, getSupportedThinkingLevels(model));
 		const cwd = ctx.cwd;
 		state.executorSessionBackend = state.executorBackend;
 		state.executorSessionModel = model;
@@ -965,6 +970,28 @@ export default function (pi: ExtensionAPI) {
 		]);
 		if (choice === undefined) return undefined;
 		return choice === skipLabel ? "skip" : "change";
+	}
+
+	/** Apply the supervisor's thinking level to the live session. The host's
+	 * `setThinkingLevel` clamps unsupported levels silently, which would hide
+	 * a mismatch (GPT-6.2 cannot run `off`), so Fusion validates first: an
+	 * unsupported level clamps to the closest supported one, the operator is
+	 * told, and the effective level is returned so the stored state keeps the
+	 * level actually in effect. */
+	function applySupervisorThinking(ctx: ExtensionContext, model: Model<Api> | undefined, level: ThinkingLevel): ThinkingLevel {
+		if (!model) {
+			pi.setThinkingLevel(level);
+			return level;
+		}
+		const effective = supportedThinkingLevel(level, getSupportedThinkingLevels(model));
+		if (effective !== level) {
+			ctx.ui.notify(
+				`Fusion supervisor: thinking ${level} is not supported by ${modelLabel(model)}; using ${effective}.`,
+				"warning",
+			);
+		}
+		pi.setThinkingLevel(effective);
+		return effective;
 	}
 
 	async function selectThinkingLevel(
@@ -1142,7 +1169,7 @@ export default function (pi: ExtensionAPI) {
 					"error",
 				);
 			} else {
-				pi.setThinkingLevel(state.supervisorThinking);
+				state.supervisorThinking = applySupervisorThinking(ctx, pair.supervisor, state.supervisorThinking);
 			}
 		}
 		await selectExecutorBackend(ctx);
@@ -1261,13 +1288,19 @@ export default function (pi: ExtensionAPI) {
 				? delegationKey("resume", state.activeRun?.runId ?? "", 0)
 				: controller.requestIdFor(params.action, params.brief);
 			const size = normalizeTaskSize(params.size);
-			const effective =
+			// Every level handed to the executor is supported by its model: an
+			// unsupported configured level (GPT-6.2 has no `off`) clamps to the
+			// closest supported one instead of relying on the host's silent
+			// clamp inside `setThinkingLevel`.
+			const effective = supportedThinkingLevel(
 				size === "small"
 					? smallTaskThinkingLevel(
 							state.executorThinking,
 							state.executorModel ? getSupportedThinkingLevels(state.executorModel) : [],
 						)
-					: state.executorThinking;
+					: state.executorThinking,
+				state.executorModel ? getSupportedThinkingLevels(state.executorModel) : [],
+			);
 			const sizeNote = size === "small" ? ` (small task, thinking ${effective})` : "";
 			const cached = isFollowUp ? state.activeRun?.results[key] : undefined;
 			if (cached !== undefined) {
@@ -2298,7 +2331,7 @@ export default function (pi: ExtensionAPI) {
 			const unresolved = await unresolvedRuns(ctx.cwd);
 			if (changingMode) { ctx.ui.notify("Fusion mode change is in progress.", "error"); return; }
 			if (resolvingRun || unresolved.length > 0) { ctx.ui.notify("An interrupted Fusion run requires recovery. Use /fusion-resume or /fusion-resolve.", "error"); return; }
-			pi.setThinkingLevel(state.supervisorThinking);
+			applySupervisorThinking(ctx, supervisor, state.supervisorThinking);
 			startRun(ctx, task);
 			pi.sendUserMessage(buildSupervisorPrompt(task, modelLabel(executor)));
 		},
@@ -2391,9 +2424,9 @@ export default function (pi: ExtensionAPI) {
 					if (state.modeEnabled) {
 						const modelSet = await pi.setModel(model);
 						if (!modelSet) notify(`Cannot use ${modelLabel(model)} as supervisor: no credentials configured for ${model.provider}.`, "error");
-						else pi.setThinkingLevel(thinking);
+						else state.supervisorThinking = applySupervisorThinking(ctx, model, thinking);
 					}
-					notify(`Fusion supervisor set to ${modelLabel(model)} (${priceText(model)}, thinking ${thinking}).`, "info");
+					notify(`Fusion supervisor set to ${modelLabel(model)} (${priceText(model)}, thinking ${state.supervisorThinking}).`, "info");
 				} else {
 					const previous = state.executorModel;
 					const previousThinking = state.executorThinking;
@@ -2557,7 +2590,7 @@ export default function (pi: ExtensionAPI) {
 					);
 					return;
 				}
-				pi.setThinkingLevel(state.supervisorThinking);
+				state.supervisorThinking = applySupervisorThinking(ctx, supervisor, state.supervisorThinking);
 				state.modeEnabled = true;
 				syncFusionTools();
 				controller.setPhase("idle");
@@ -2892,7 +2925,7 @@ export default function (pi: ExtensionAPI) {
 			return { action: "continue" };
 		}
 		startRun(ctx, event.text);
-		pi.setThinkingLevel(state.supervisorThinking);
+		applySupervisorThinking(ctx, state.supervisorModel, state.supervisorThinking);
 		return { action: "transform", text: buildSupervisorPrompt(event.text, executorLabel()) };
 	});
 
