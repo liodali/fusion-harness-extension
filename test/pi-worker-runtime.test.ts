@@ -5,7 +5,9 @@ import { createPiWorkerRuntime } from "../src/pi/worker-runtime.ts";
 import { createEmptyUsage } from "../src/usage.ts";
 
 const owner = { harness: "pi", supervisorId: "parent", workspace: "/workspace" };
-const model = { provider: "test", id: "model" } as Model<Api>;
+// A reasoning model: the runtime validates configured thinking levels against
+// the model's supported levels, and this fixture's configs use "high".
+const model = { provider: "test", id: "model", reasoning: true } as unknown as Model<Api>;
 const config = { role: "executor" as const, model: { provider: "test", modelId: "model", variant: "high" } };
 const options = { onEvent: () => {}, onReference: async () => {} };
 

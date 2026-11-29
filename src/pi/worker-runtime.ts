@@ -1,5 +1,5 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { Api, Model } from "@earendil-works/pi-ai";
+import { type Api, getSupportedThinkingLevels, type Model } from "@earendil-works/pi-ai";
 import type { WorkerConfig, WorkerHandle, WorkerModelConfig, WorkerOwner, WorkerReference, WorkerRuntime, WorkerTurnOptions, WorkerTurnRequest, WorkerTurnResult } from "../core/worker.ts";
 import type { ExecutorBackend, ExecutorConfig, ExecutorHandle, ExecutorTurnResult } from "./executor-backend.ts";
 import { piWorkerReference, piWorkerUsage } from "./worker-translation.ts";
@@ -14,6 +14,18 @@ const levels: readonly string[] = ["off", "minimal", "low", "medium", "high", "x
 function thinking(variant: string | undefined): ThinkingLevel {
 	if (!variant || !levels.includes(variant)) throw new Error("A valid Pi thinking level is required.");
 	return variant as ThinkingLevel;
+}
+
+/** A level the model cannot run must fail loudly here: the host's session
+ * would clamp it silently (GPT-6.2 has no `off`), reporting work at a level
+ * that never ran. */
+function supportedThinking(model: Model<Api> | undefined, level: ThinkingLevel): ThinkingLevel {
+	if (!model) return level;
+	const supported = getSupportedThinkingLevels(model);
+	if (supported.includes(level)) return level;
+	throw new Error(
+		`Thinking level "${level}" is not supported by ${model.provider}/${model.id} (supported: ${supported.join(", ")}).`,
+	);
 }
 
 type PiHandle = WorkerHandle & {
@@ -45,7 +57,7 @@ export function createPiWorkerRuntime(backend: ExecutorBackend, resolveModel: (c
 		if (config.role === "scout" && (!Number.isSafeInteger(config.maxToolCalls) || config.maxToolCalls < 1)) throw new Error("Invalid scout tool limit.");
 		const model = resolveModel(config.model);
 		if (model.provider !== config.model.provider || model.id !== config.model.modelId) throw new Error("Resolved Pi model does not match worker configuration.");
-		return { cwd: owner.workspace, model, thinking: thinking(config.model.variant) };
+		return { cwd: owner.workspace, model, thinking: supportedThinking(model, thinking(config.model.variant)) };
 	}
 	function valid(worker: WorkerHandle): PiHandle {
 		const handle = worker as PiHandle;
@@ -69,7 +81,7 @@ export function createPiWorkerRuntime(backend: ExecutorBackend, resolveModel: (c
 		if (handle.active) throw new Error("Pi worker already has an active turn.");
 		if (backend.kind === "durable" && (opening || [...handles].some((other) => other.active))) throw new Error("Pi Durable backend already has active work.");
 		if (resume && (!backend.capabilities.activeTurnReattach || !handle.native)) throw new Error("Pi worker cannot reattach this turn.");
-		const level = request.variant === undefined ? handle.nativeConfig.thinking : thinking(request.variant);
+		const level = request.variant === undefined ? handle.nativeConfig.thinking : supportedThinking(handle.nativeConfig.model, thinking(request.variant));
 		handle.active = true;
 		const abortController = new AbortController();
 		handle.abortController = abortController;
