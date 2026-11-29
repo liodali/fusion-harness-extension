@@ -867,6 +867,84 @@ describe("OpenCode Fusion plugin", () => {
 		} finally { host?.close(); await rm(root, { recursive: true, force: true }); }
 	});
 
+	test("a saved model preference with a stale variant is refused loudly, not silently restored", async () => {
+		const tools = new Map<string, Tool>();
+		const storage = memoryStorage();
+		const nativeInputs: { agent?: string; model?: string }[] = [];
+		const executorReport = '```json\n{"status":"done","summary":"ok","checks":[],"files_changed":[],"blockers":[]}\n```';
+		// The catalog once offered variant "low"; it no longer does.
+		const catalog = { list: async () => ({ data: [
+			{ providerID: "prov", id: "executor-model", name: "Executor Model", status: "active", enabled: true, variants: [{ id: "high" }], cost: [{ input: 1, output: 3 }], time: { released: 1750000000000 } },
+		] }) };
+		const makeContext = (): TestContext => ({ location: { directory: "/workspace" }, model: catalog, session: { context: async () => [], hook: async () => {} }, tool: {
+			hook: async () => {}, list: async () => [{ id: "subagent", execute: async (input) => {
+				nativeInputs.push({ agent: input.agent, model: input.model });
+				return { output: { sessionID: input.agent === "fusion-scout" ? "scout" : "child", status: "completed", output: input.agent === "fusion-scout" ? "answer" : executorReport } };
+			} }],
+			transform: async (callback) => { callback({ add: (tool) => tools.set(tool.name, tool) }); },
+		} });
+		await storage.set(`model/${createHash("sha256").update("/workspace").digest("hex")}`, { provider: "prov", modelId: "executor-model", variant: "low" });
+		await setupTest(makeContext(), storage);
+		// A fresh run refuses to adopt the stale stored variant instead of
+		// letting the host silently drop or normalize it.
+		await expect(tools.get("fusion_delegate")!.execute({ action: "execute", brief: "build" }, context("one"))).rejects.toThrow("no longer offered by this host's catalog");
+		expect(nativeInputs).toHaveLength(0);
+		// A catalog that cannot be answered leaves the preference in place:
+		// the host's own submission validation then fails loudly.
+		const unavailable = { list: async () => { throw new Error("catalog unreachable"); } };
+		const toolsB = new Map<string, Tool>();
+		await setupTest({
+			...makeContext(),
+			model: unavailable,
+			tool: {
+				hook: async () => {},
+				list: async () => [{ id: "subagent", execute: async () => ({ output: { sessionID: "child", status: "completed", output: executorReport } }) }],
+				transform: async (callback) => { callback({ add: (tool) => toolsB.set(tool.name, tool) }); },
+			},
+		} as TestContext, storage);
+		const delegated = await toolsB.get("fusion_delegate")!.execute({ action: "execute", brief: "build" }, context("one"));
+		expect(delegated.content).toContain("done");
+	});
+
+	test("a saved model preference for a removed model is refused loudly", async () => {
+		const tools = new Map<string, Tool>();
+		const storage = memoryStorage();
+		const catalog = { list: async () => ({ data: [
+			{ providerID: "prov", id: "other-model", status: "active", enabled: true, cost: [{ output: 3 }] },
+		] }) };
+		await storage.set(`model/${createHash("sha256").update("/workspace").digest("hex")}`, { provider: "prov", modelId: "gone-model" });
+		await setupTest({ location: { directory: "/workspace" }, model: catalog, session: { context: async () => [], hook: async () => {} }, tool: {
+			hook: async () => {}, list: async () => [{ id: "subagent", execute: async () => ({ output: { sessionID: "child", status: "completed", output: "x" } }) }],
+			transform: async (callback) => { callback({ add: (tool) => tools.set(tool.name, tool) }); },
+		} }, storage);
+		await expect(tools.get("fusion_delegate")!.execute({ action: "execute", brief: "build" }, context("one"))).rejects.toThrow("no longer offered");
+	});
+
+	test("a transient catalog answer is never cached: a recovered catalog revalidates the preference", async () => {
+		const tools = new Map<string, Tool>();
+		const storage = memoryStorage();
+		const executorReport = '```json\n{"status":"done","summary":"ok","checks":[],"files_changed":[],"blockers":[]}\n```';
+		// The catalog starts empty (it cannot answer), then recovers without
+		// the saved variant. An answer permissive on the empty catalog must
+		// not persist: the next fresh run revalidates against the live catalog.
+		let data: { providerID: string; id: string; name: string; status: string; enabled: boolean; variants: { id: string }[]; cost: { input: number; output: number }[]; time: { released: number } }[] = [];
+		const catalog = { list: async () => ({ data }) };
+		const makeContext = (): TestContext => ({ location: { directory: "/workspace" }, model: catalog, session: { context: async () => [], hook: async () => {} }, tool: {
+			hook: async () => {},
+			list: async () => [{ id: "subagent", execute: async (input) => ({ output: { sessionID: input.agent === "fusion-scout" ? "scout" : "child", status: "completed", output: input.agent === "fusion-scout" ? "answer" : executorReport } }) }],
+			transform: async (callback) => { callback({ add: (tool) => tools.set(tool.name, tool) }); },
+		} });
+		await storage.set(`model/${createHash("sha256").update("/workspace").digest("hex")}`, { provider: "prov", modelId: "executor-model", variant: "low" });
+		await setupTest(makeContext(), storage);
+		const first = await tools.get("fusion_delegate")!.execute({ action: "execute", brief: "build" }, context("one"));
+		expect(first.content).toContain("done");
+		await tools.get("fusion_reset")!.execute({}, context("one"));
+		data = [
+			{ providerID: "prov", id: "executor-model", name: "Executor Model", status: "active", enabled: true, variants: [{ id: "high" }], cost: [{ input: 1, output: 3 }], time: { released: 1750000000000 } },
+		];
+		await expect(tools.get("fusion_delegate")!.execute({ action: "execute", brief: "build" }, context("one"))).rejects.toThrow("no longer offered by this host's catalog");
+	});
+
 	test("configures a catalog-validated executor model that reaches scout and executor submissions", async () => {
 		const tools = new Map<string, Tool>();
 		const storage = memoryStorage();

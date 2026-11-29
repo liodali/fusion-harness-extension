@@ -908,6 +908,32 @@ export default {
 			return report;
 		}
 		const storageKey = `run/${createHash("sha256").update(ctx.location.directory).digest("hex")}`;
+		/** The saved model preference, validated against the live catalog
+		 * before a fresh executor handle adopts it: a variant the model no
+		 * longer carries (or a model removed from the catalog) must not be
+		 * restored silently — the host would drop or normalize the variant and
+		 * the run would report a configuration it never ran. Every fresh run
+		 * revalidates and no verdict is cached, so an initially empty or
+		 * unavailable catalog cannot permanently bypass later checks and an
+		 * initially incomplete catalog cannot permanently reject a valid
+		 * preference. A transient catalog outcome — an empty list or a failed
+		 * read — answers permissively for this call only (the host's own
+		 * submission validation then fails loudly). */
+		const storedPreferenceValid = async (model: WorkerModelConfig): Promise<boolean> => {
+			try {
+				const models = await hostModels();
+				if (models.length === 0) return true;
+				const entry = models.find((candidate) => candidate.providerID === model.provider && (candidate.id === model.modelId || candidate.modelID === model.modelId));
+				if (!entry || entry.enabled === false) return false;
+				if (model.variant !== undefined) {
+					const variants = (entry.variants ?? []).map((candidate) => typeof candidate?.id === "string" ? candidate.id : "").filter(Boolean);
+					if (!variants.includes(model.variant)) return false;
+				}
+				return true;
+			} catch {
+				return true;
+			}
+		};
 		async function makeRun(sessionID: string, record?: RunManifest): Promise<Run> {
 			const toolContexts = new WeakMap<WorkerHandle, ToolContext>();
 			const workerOwner = { harness: "opencode", supervisorId: sessionID, workspace };
@@ -933,8 +959,15 @@ export default {
 			const runId = record?.runId ?? randomUUID();
 			const reference = record?.worker;
 			// A configured model reaches the executor handle at creation; the scout
-			// role reads it per call from the run record.
+			// role reads it per call from the run record. A saved preference is
+			// revalidated against the live catalog first: a stale variant or
+			// removed model refuses loudly instead of being restored silently.
+			// Every fresh run revalidates against the live catalog — no verdict
+			// survives across runs.
 			const model = record ? record.model : preferredModel;
+			if (!record && model && !(await storedPreferenceValid(model))) {
+				throw new Error(`The saved Fusion executor model ${model.provider}/${model.modelId}${model.variant ? ` (variant ${model.variant})` : ""} is no longer offered by this host's catalog. Re-run /fusion-config (or the fusion_configure tool) to select a valid model; no executor was started.`);
+			}
 			const config: WorkerConfig = { role: "executor", ...(model ? { model } : {}) };
 			const handle = record?.pending ? await runtime.restorePending(workerOwner, config, { runId, requestId: record.pending.requestId }, reference) : reference ? await runtime.open(reference, config) : await runtime.create(workerOwner, config);
 			if (record?.pending) controller.setPending({ action: record.pending.action, requestId: record.pending.requestId });
