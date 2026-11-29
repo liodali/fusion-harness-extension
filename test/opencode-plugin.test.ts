@@ -3974,6 +3974,10 @@ describe("backgrounded scouts adopt their exact completion (C4)", () => {
 	test("the notification matcher never adopts foreign evidence", () => {
 		const exact = { type: "synthetic", description: "Fusion scout q", metadata: { source: "subagent", childID: "child", agent: "fusion-scout", state: "completed" }, text: '<subagent sessionID="child" state="completed" description="Fusion scout q">\nanswer\n</subagent>' };
 		expect(notificationResult([exact], "child", "Fusion scout q", "fusion-scout")).toEqual({ state: "completed", output: "answer" });
+		// The 2.4.x host renamed the text envelope; the metadata identity is
+		// unchanged and must adopt identically (live-captured on v2.4.1).
+		const renamed = { ...exact, text: '<background-result kind="subagent" sessionID="child" state="completed" description="Fusion scout q">\nanswer\n</background-result>' };
+		expect(notificationResult([renamed], "child", "Fusion scout q", "fusion-scout")).toEqual({ state: "completed", output: "answer" });
 		// A wrong child, agent, description, source, state, or wrapper is foreign.
 		expect(() => notificationResult([{ ...exact, metadata: { ...exact.metadata, childID: "other" } }], "child", "Fusion scout q", "fusion-scout")).toThrow();
 		expect(() => notificationResult([{ ...exact, metadata: { ...exact.metadata, agent: "fusion-executor" } }], "child", "Fusion scout q", "fusion-scout")).toThrow();
@@ -3982,6 +3986,9 @@ describe("backgrounded scouts adopt their exact completion (C4)", () => {
 		expect(() => notificationResult([{ ...exact, metadata: { ...exact.metadata, state: "running" } }], "child", "Fusion scout q", "fusion-scout")).toThrow();
 		expect(() => notificationResult([{ ...exact, text: "unwrapped" }], "child", "Fusion scout q", "fusion-scout")).toThrow();
 		expect(() => notificationResult([], "child", "Fusion scout q", "fusion-scout")).toThrow();
+		// A renamed wrapper with mismatched identity is still foreign.
+		expect(() => notificationResult([{ ...renamed, metadata: { ...renamed.metadata, childID: "other" } }], "child", "Fusion scout q", "fusion-scout")).toThrow();
+		expect(() => notificationResult([{ ...renamed, metadata: { ...renamed.metadata, state: "error" } }], "child", "Fusion scout q", "fusion-scout")).toThrow();
 	});
 
 	test("a backgrounded scout adopts the answer that arrives before the wait settles", async () => {

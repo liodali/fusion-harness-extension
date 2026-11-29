@@ -27,7 +27,7 @@ import type { WorkerConfig, WorkerHandle, WorkerModelConfig, WorkerTurnRequest, 
 import { terminalExecutorStatus } from "../core/worker.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { WorkspaceSnapshot } from "../workspace/evidence.ts";
-/** The official server plugin contract (`@opencode/plugin`, pinned 2.3.0).
+/** The official server plugin contract (`@opencode/plugin`, pinned 2.4.1).
  * The official TUI side is typed directly in `src/opencode/tui.ts`; the server
  * side keeps the documented `PluginContext` boundary view (below) and validates
  * the official contract through the derived type checks further down
@@ -304,11 +304,22 @@ interface Run {
 		if (message.type !== "synthetic" || message.description !== description || !message.metadata || typeof message.metadata !== "object") continue;
 		const metadata = message.metadata as Record<string, unknown>;
 		if (metadata.source !== "subagent" || metadata.childID !== childID || metadata.agent !== agent || (metadata.state !== "completed" && metadata.state !== "error" && metadata.state !== "cancelled") || typeof message.text !== "string") continue;
-		const prefix = `<subagent sessionID="${childID}" state="${metadata.state}" description="${description}">\n`;
-		const suffix = "\n</subagent>";
-		if (!message.text.startsWith(prefix) || !message.text.endsWith(suffix)) continue;
-		const output = message.text.slice(prefix.length, -suffix.length);
-		return { state: metadata.state, output };
+		// The host renamed the text envelope between 2.3.x and 2.4.x: the
+		// synthetic message's metadata is identical, but the text moved from
+		// `<subagent sessionID=… state=… description=…>…</subagent>` to
+		// `<background-result kind="subagent" sessionID=… state=… description=…>…</background-result>`
+		// (live-captured on v2.4.1). Both spellings are accepted so one build
+		// serves the supported range; the metadata identity above stays the
+		// authoritative match.
+		const envelopes: readonly [prefix: string, suffix: string][] = [
+			[`<subagent sessionID="${childID}" state="${metadata.state}" description="${description}">\n`, "\n</subagent>"],
+			[`<background-result kind="subagent" sessionID="${childID}" state="${metadata.state}" description="${description}">\n`, "\n</background-result>"],
+		];
+		for (const [prefix, suffix] of envelopes) {
+			if (!message.text.startsWith(prefix) || !message.text.endsWith(suffix)) continue;
+			const output = message.text.slice(prefix.length, -suffix.length);
+			return { state: metadata.state, output };
+		}
 	}
 	throw new Error("No matching completion notification yet. Retry reconciliation if it arrives; otherwise inspect the worker and workspace, then explicitly resolve ownership after confirming the worker has stopped.");
 }

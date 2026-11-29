@@ -66,3 +66,76 @@ structural mirrors with runtime validation for them:
 No other deltas affect Fusion's contracts. The plugin/TUI declaration files are
 byte-identical between `@opencode/plugin` 2.2.5 and 2.3.0 except
 `promise/tool.d.ts` (row 6) and `promise/session.d.ts` (row 8, additive).
+
+## 2.3.2 delta (2026-11-22)
+
+The development dependency moved from `@opencode/plugin@2.3.0` to
+`@opencode/plugin@2.3.2` (CI matrix extended to 2.2.5 / 2.3.0 / 2.3.2). The
+declaration diff between 2.3.0 and 2.3.2 is two files, both non-consumed:
+
+- `promise/plugin.d.ts` (and the Effect twin): `generate` drops the `video`
+  job (`Omit<ExperimentalGenerateApi, "video">`, "server-only for now").
+  Fusion never calls `generate`.
+- `promise/session.d.ts` (and the Effect twin): `SessionIdleBackground` gains
+  a `kind: "codemode"` member (`{ sessionID, jobID }`). Fusion never reads
+  `SessionIdleBackground`; completion evidence stays the row-12 parent
+  notification.
+
+Model-free acceptance on the real `opencode v2.3.2` host
+(`FUSION_OPENCODE_BIN` scratch install): native-surface, tool-visibility,
+smoke, restart, package-load, delegate-display, stop-native (scout stop
+confirmed, tool adopts "cancelled"), and scout-background
+(adopted-notification, one child) all green — artifacts under `artifacts/`.
+The supported-range declaration in `/fusion-doctor` stays `v2.2.3 – v2.2.5`
+until live acceptance passes (plan C6 gate); the smoke doctor therefore still
+warns on 2.3.2 by design.
+
+## 2.4.0/2.4.1 delta (2026-11-25)
+
+The development dependency moved from `@opencode/plugin@2.3.2` to
+`@opencode/plugin@2.4.1` (matching the local `opencode v2.4.1` binary; no
+2.4.2 exists yet — npm latest is 2.4.1). The declaration diff on every surface
+Fusion consumes is **additive** except one behavioral break:
+
+1. **Breaking — the completion notification's text envelope was renamed**
+   (rows 7/12). The synthetic message's `type`, `description`, and
+   `metadata` (`source: "subagent"`, `childID`, `agent`,
+   `state: completed|error|cancelled`) are byte-identical, but `text` moved
+   from `<subagent sessionID="…" state="…" description="…">…</subagent>` to
+   `<background-result kind="subagent" sessionID="…" state="…" description="…">…</background-result>`
+   (live-captured 2026-11-25 on v2.4.1, evidence artifact
+   `artifacts/opencode-2.4.1-notification-envelope-2026-11-25T011250-50Z.json`;
+   reproduced by `test:opencode-scout-background`
+   and `test:opencode-stop-native` failing on 2.4.1 before the fix). The old
+   matcher silently skipped every 2.4 notification, so backgrounded scout
+   waits ran to their full deadline and reported the pending disposition.
+   `notificationResult` now accepts both spellings; the metadata identity
+   stays the authoritative match.
+2. **Plugins load fully in the background again** (row 2 amplified). 2.4.0
+   removed the ≤5 s wait the v2.2.7–2.3.x server added for plugin-dependent
+   endpoints; right after startup `/api/agent`, `/api/command`, and the
+   catalog can answer empty or partial. Fixtures already poll for activation;
+   nothing in Fusion reads those registries during `setup`.
+3. **TUI peer range relaxed to `@opentui/core|solid >=0.8.0`** (2.4.1,
+   #65819). Fusion's `@opentui/solid@0.8.0` pin satisfies it. (2.4.0 exactly
+   required OpenTUI 0.9.4 and would have refused this plugin's TUI slot; the
+   `registerCodeBlockRenderer` signature break does not affect Fusion, which
+   uses `ui.slot` only.)
+4. **Additive surfaces, none consumed**: `ctx.experimental.automation.
+   {create,list,delete}` (2.4.1), TUI `ctx.job.list(sessionID)` (2.4.0),
+   `execute.before/after` hook events gain `info`/`codemode` (2.4.0),
+   `SessionIdleBackground` gains `kind: "video"` (2.4.1), plugin tool
+   `options.codemode` object form with `pinned` deprecated (2.4.0 — Fusion
+   does not set `pinned`), `experimental.job.updated`/`job.cancel` (2.4.0),
+   version-following plugin installs auto-update every 24 h (2.4.0 — an
+   install-docs behavior note: consumers installing `fusion@latest` or a
+   range now receive updates without a manual step).
+5. **Model-free acceptance on the real `opencode v2.4.1` host** (2026-11-25):
+   smoke, native-surface, tool-visibility, package-load, and restart green;
+   scout-background and stop-native green after the envelope fix (re-verified
+   green on a pinned v2.3.2 binary, so the dual-envelope matcher is backward
+   compatible). The doctor's supported-range declaration **stays
+   `v2.2.3 – v2.2.5`**: model-free acceptance does not satisfy the documented
+   acceptance gate, which requires live acceptance before the declaration
+   widens. The doctor therefore still warns on 2.3.x and 2.4.x hosts by
+   design; the CI matrix pins 2.4.1 for model-free verification only.

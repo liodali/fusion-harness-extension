@@ -275,8 +275,11 @@ if (run("notification")) await withServer("notification", { probePrimaryAgent: t
 	results.push(evidence);
 	console.log(JSON.stringify(evidence));
 	assert.equal(synthetic.metadata?.state, "completed", "Background notification did not complete");
-	assert.ok(String(synthetic.text).startsWith(`<subagent sessionID="${child}" state="completed" description="bg probe">`), "Notification text envelope does not match the adapter's matcher");
-	assert.ok(String(synthetic.text).endsWith("</subagent>"), "Notification text envelope is not closed");
+	// The host renamed the text envelope in 2.4.x (subagent → background-result);
+	// both spellings must satisfy the adapter's matcher.
+	const bgEnvelope = String(synthetic.text).startsWith(`<background-result kind="subagent" sessionID="${child}" state="completed" description="bg probe">`) && String(synthetic.text).endsWith("</background-result>");
+	const subagentEnvelope = String(synthetic.text).startsWith(`<subagent sessionID="${child}" state="completed" description="bg probe">`) && String(synthetic.text).endsWith("</subagent>");
+	assert.ok(bgEnvelope || subagentEnvelope, `Notification text envelope does not match the adapter's matcher: ${JSON.stringify(envelope)}`);
 });
 
 // Scenario E: a backgrounded fusion-executor child - the notification metadata
@@ -295,7 +298,9 @@ if (run("executor-notification")) await withServer("executor-notification", { pr
 	console.log(JSON.stringify(evidence));
 	assert.equal(synthetic.metadata?.state, "completed", "Executor background notification did not complete");
 	assert.equal(synthetic.metadata?.agent, "fusion-executor", "Notification agent field does not match the adapter's matcher");
-	assert.ok(String(synthetic.text).startsWith(`<subagent sessionID="${child}" state="completed" description="exec probe">`), "Notification text envelope does not match the adapter's matcher");
+	const execBgEnvelope = String(synthetic.text).startsWith(`<background-result kind="subagent" sessionID="${child}" state="completed" description="exec probe">`) && String(synthetic.text).endsWith("</background-result>");
+	const execSubagentEnvelope = String(synthetic.text).startsWith(`<subagent sessionID="${child}" state="completed" description="exec probe">`) && String(synthetic.text).endsWith("</subagent>");
+	assert.ok(execBgEnvelope || execSubagentEnvelope, "Notification text envelope does not match the adapter's matcher");
 });
 
 // Scenario F: a fusion-owned foreground delegation backgrounds for real; the
