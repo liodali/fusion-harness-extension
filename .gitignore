@@ -4,6 +4,7 @@ node_modules/
 *.md
 !docs/opencode-2.3-compatibility-plan.md
 !docs/opencode-contract-matrix.md
+!docs/pi-1.6-sdk-alignment.md
 .DS_Store
 artifacts/
 dist/
