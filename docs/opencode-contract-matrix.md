@@ -149,3 +149,13 @@ Fusion consumes is **additive** except one behavioral break:
    assignment), and the scout tool's catch adopts that exact-identity error
    as the stop's cancelled disposition (`test:opencode-stop-native` green on
    a real v2.2.5 host; the 2.3.2/2.4.1 legs re-verified unchanged).
+7. **2.4.2 (verified 2026-11-29)**: released 2026-11-26; the local binary
+   self-updated to it. The declaration diff on Fusion's consumed surfaces is
+   empty — only `gui/*` files changed (unconsumed). The release notes are
+   additive for Fusion (promise plugin API calls honor `signal`; agents gain
+   `instructions`; session moves carry their subagents). Model-free
+   native-surface green on the real v2.4.2 host. The 2.4.x plugin registry
+   settles after the agent/command contributions — one CI 2.4.1 leg and one
+   local 2.4.2 run failed a single-shot `/api/plugin` read and both passed
+   on retry — so the fixture now polls the plugin listing bounded, the same
+   row-2 discipline as its agent poll.

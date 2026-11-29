@@ -213,7 +213,17 @@ export default {
 		}
 		const pkgCreated = agentsB.find((agent) => agent?.id === "pkg-created");
 		const commandsB = commandsOf(await serverB.get("/api/command"));
-		const pluginsB = agentsOf(await serverB.get("/api/plugin"));
+		// The plugin registry settles after the agent/command contributions
+		// (matrix row 2: activation is lazy and staged): poll the listing
+		// bounded instead of reading once, or a late-settling 2.4.x host
+		// intermittently fails the assertion.
+		let pluginsB = [];
+		for (let i = 0; i < 100; i++) {
+			pluginsB = agentsOf(await serverB.get("/api/plugin"));
+			const candidate = pluginsB.find((plugin) => plugin?.id === "probe-package");
+			if (candidate?.source?.type === "package" && candidate?.state?.status === "active") break;
+			await new Promise((resolve) => setTimeout(resolve, 600));
+		}
 		const packagePlugin = pluginsB.find((plugin) => plugin?.id === "probe-package");
 		check("the installed package contributes its agent", !!pkgCreated, agentsB.map((agent) => agent?.id));
 		check("the package-contributed agent carries its definition", pkgCreated?.system === "You are the package-contributed probe agent." && pkgCreated?.mode === "subagent", { system: pkgCreated?.system, mode: pkgCreated?.mode });
@@ -295,7 +305,14 @@ export default {
 			if (["fusion", "fusion-executor", "fusion-scout"].every((id) => fusionAgents.some((agent) => agent?.id === id)) && fusionCommands.some((command) => command?.name === "fusion-config")) { rounds++; break; }
 			await new Promise((resolve) => setTimeout(resolve, 600));
 		}
-		fusionPlugins = agentsOf(await fusionServer.get("/api/plugin"));
+		// Same row-2 discipline for the plugin listing: it settles after the
+		// agent/command contributions, so poll it bounded too.
+		for (let pluginRounds = 0; pluginRounds < 120; pluginRounds++) {
+			fusionPlugins = agentsOf(await fusionServer.get("/api/plugin"));
+			const candidate = fusionPlugins.find((plugin) => plugin?.id === "fusion");
+			if (candidate?.source?.type === "package" && candidate?.state?.status === "active") break;
+			await new Promise((resolve) => setTimeout(resolve, 600));
+		}
 		result.phaseC.activationPollRounds = rounds;
 		check("Git Fusion contributes all three agents without copied Markdown", ["fusion", "fusion-executor", "fusion-scout"].every((id) => fusionAgents.filter((agent) => agent?.id === id).length === 1), { agents: fusionAgents.map((agent) => agent?.id).filter((id) => String(id).startsWith("fusion")), rounds });
 		check("Git Fusion registers its configuration command", fusionCommands.some((command) => command?.name === "fusion-config"), fusionCommands.map((command) => command?.name).filter((name) => String(name).startsWith("fusion")));
