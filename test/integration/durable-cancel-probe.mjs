@@ -14,15 +14,15 @@ let inspectGate, inspectEntered, watchGate, watchEntered;
 const conversation = { id: 42, entries: async () => ({ items: entries }),
 	commit: async (callback) => callback({ submissionByRequest: async (_id, requestId) => records.get(requestId) }),
 	submit: async (input) => { submissions++; return { wait: async () => ({ id: 9, conversationId: 42, requestId: input.requestId, type: "input", status: "done", entry: 3, answer: 4 }) }; },
-	abort: async () => { aborts++; } };
+	abort: async () => { aborts++; },
+	watch: async () => { watchEntered?.(); if (watchGate) await watchGate; return { value: { conversation: { id: 42 }, entries: [], docs: {} }, start: () => {}, stop: async () => {} }; } };
 const harness = { inspect: async () => { inspectEntered?.(); if (inspectGate) await inspectGate; return { submissions: [], tasks: [] }; },
 	createConversation: async () => conversation, conversation: async () => conversation,
 	submission: async (id) => { const record = [...records.values()].find((item) => item.id === id); return record && { wait: async () => { waits++; return record; } }; },
 	close: async () => {} };
 sdk("@earendil-works/pi-coding-agent", () => ({ getAgentDir: () => process.env.FUSION_PI_TEST_DIR, ModelRuntime: { create: async () => ({}) }, createAgentSession: async () => {}, DefaultResourceLoader: class {}, SessionManager: {} }));
 sdk("@earendil-works/pi-durable", () => ({ AssistantEntry: { is: (entry) => entry.kind === "assistant" }, UserEntry: { is: (entry) => entry.kind === "user" },
-	Harness: { open: async () => harness }, createRegistry: () => ({ install: () => {} }),
-	watchEvents: async () => { watchEntered?.(); if (watchGate) await watchGate; return { start: () => {}, stop: async () => {} }; } }));
+	Harness: { open: async () => harness }, createRegistry: () => ({ install: () => {} }) }));
 sdk("@earendil-works/pi-durable/env/node", () => ({ NodeExecutionEnv: class {} }));
 sdk("@earendil-works/pi-durable/storage/sqlite/node", () => ({ openNodeSqliteStorage: async () => ({}) }));
 sdk("@earendil-works/pi-durable/tools", () => ({ CodingTools: {} }));

@@ -1,89 +1,85 @@
 import { describe, expect, test } from "bun:test";
-import type { AgentEvent } from "@earendil-works/pi-durable";
+import type { ConversationView, LiveState } from "@earendil-works/pi-durable";
 import type { Message } from "@earendil-works/pi-ai";
 import { createDurableEventMapper } from "../src/pi/durable/events.ts";
 import { lastAssistantOutputFromMessages } from "../src/executor-backend.ts";
 
-const event = (value: object): AgentEvent => value as unknown as AgentEvent;
+type Entry = { id: number; kind: string; model?: unknown[] };
 
-const update = (changes: object[]): AgentEvent =>
-	event({ type: "message_update", usage: {}, changes });
+const view = (options: { live?: object; entries?: Entry[] } = {}): ConversationView =>
+	({
+		conversation: { id: 1 },
+		entries: options.entries ?? [],
+		docs: options.live ? { "pi.live": options.live } : {},
+	}) as unknown as ConversationView;
+
+const live = (content?: unknown[]): object => ({
+	generation: content ? { message: { role: "assistant", content } } : undefined,
+});
+
+const toolResultEntry = (id: number, message: object): Entry => ({
+	id,
+	kind: "pi.toolResult",
+	model: [message],
+});
 
 describe("createDurableEventMapper", () => {
-	test("maps thinking_start change to reasoning_start", () => {
+	test("the first view seeds baselines and emits nothing", () => {
 		const map = createDurableEventMapper();
-		expect(
-			map(update([{ type: "thinking_start", contentIndex: 0, block: { type: "thinking" } }])),
-		).toEqual([{ type: "reasoning_start" }]);
-	});
-
-	test("maps thinking_delta change to reasoning_delta with delta", () => {
-		const map = createDurableEventMapper();
-		expect(
-			map(update([{ type: "thinking_delta", contentIndex: 0, delta: "hmm" }])),
-		).toEqual([{ type: "reasoning_delta", delta: "hmm" }]);
-	});
-
-	test("maps text_start change to text_start", () => {
-		const map = createDurableEventMapper();
-		expect(
-			map(update([{ type: "text_start", contentIndex: 0, block: { type: "text" } }])),
-		).toEqual([{ type: "text_start" }]);
-	});
-
-	test("maps text_delta change to text_delta with delta", () => {
-		const map = createDurableEventMapper();
-		expect(
-			map(update([{ type: "text_delta", contentIndex: 0, delta: "hi" }])),
-		).toEqual([{ type: "text_delta", delta: "hi" }]);
-	});
-
-	test("maps text block change to text_end with content", () => {
-		const map = createDurableEventMapper();
-		expect(
-			map(update([{ type: "block", contentIndex: 0, block: { type: "text", text: "done" } }])),
-		).toEqual([{ type: "text_end", content: "done" }]);
-	});
-
-	test("ignores non-text block changes and falls back to other", () => {
-		const map = createDurableEventMapper();
-		expect(
-			map(update([{ type: "block", contentIndex: 0, block: { type: "thinking" } }])),
-		).toEqual([{ type: "other" }]);
-	});
-
-	test("maps multiple changes in one update to multiple events", () => {
-		const map = createDurableEventMapper();
-		expect(
-			map(
-				update([
-					{ type: "text_delta", contentIndex: 0, delta: "a" },
-					{ type: "block", contentIndex: 0, block: { type: "text", text: "ab" } },
-					{ type: "toolcall_delta", contentIndex: 1, path: ["arguments"], delta: "{}" },
-				]),
-			),
-		).toEqual([
-			{ type: "text_delta", delta: "a" },
-			{ type: "text_end", content: "ab" },
+		expect(map(view({ live: live([{ type: "thinking", thinking: "hm" }]) }))).toEqual([
+			{ type: "other" },
 		]);
 	});
 
-	test("maps message_end to message_end", () => {
+	test("maps thinking growth to reasoning_start and reasoning_delta", () => {
 		const map = createDurableEventMapper();
-		expect(map(event({ type: "message_end", entry: { id: "e1" } }))).toEqual([
-			{ type: "message_end" },
+		map(view());
+		expect(map(view({ live: live([{ type: "thinking", thinking: "hm" }]) }))).toEqual([
+			{ type: "reasoning_start" },
+			{ type: "reasoning_delta", delta: "hm" },
+		]);
+		expect(map(view({ live: live([{ type: "thinking", thinking: "hmm" }]) }))).toEqual([
+			{ type: "reasoning_delta", delta: "m" },
 		]);
 	});
 
-	test("maps tool_execution_start to tool_start with fields", () => {
+	test("maps text growth to text_start and text_delta", () => {
 		const map = createDurableEventMapper();
+		map(view());
+		expect(map(view({ live: live([{ type: "text", text: "hi" }]) }))).toEqual([
+			{ type: "text_start" },
+			{ type: "text_delta", delta: "hi" },
+		]);
+		expect(map(view({ live: live([{ type: "text", text: "hi there" }]) }))).toEqual([
+			{ type: "text_delta", delta: " there" },
+		]);
+	});
+
+	test("restarts the stream when a provider replaces committed text", () => {
+		const map = createDurableEventMapper();
+		map(view());
+		map(view({ live: live([{ type: "text", text: "long partial" }]) }));
+		expect(map(view({ live: live([{ type: "text", text: "final" }]) }))).toEqual([
+			{ type: "text_start" },
+			{ type: "text_delta", delta: "final" },
+		]);
+	});
+
+	test("a new tool slot maps to tool_start with the streamed arguments", () => {
+		const map = createDurableEventMapper();
+		map(view());
 		expect(
 			map(
-				event({
-					type: "tool_execution_start",
-					toolCallId: "call-1",
-					toolName: "bash",
-					args: { command: "ls" },
+				view({
+					live: {
+						generation: {
+							message: {
+								role: "assistant",
+								content: [{ type: "toolCall", id: "call-1", name: "bash", arguments: { command: "ls" } }],
+							},
+						},
+						tools: [{ callId: "call-1", name: "bash", status: "running" }],
+					},
 				}),
 			),
 		).toEqual([
@@ -91,32 +87,21 @@ describe("createDurableEventMapper", () => {
 		]);
 	});
 
-	test("accumulates tool_execution_update appends into partialResult", () => {
+	test("changed retained slot output maps to tool_update", () => {
 		const map = createDurableEventMapper();
-		const first = map(
-			event({
-				type: "tool_execution_update",
-				toolCallId: "call-1",
-				toolName: "bash",
-				output: { append: "abc" },
+		map(view());
+		map(
+			view({
+				live: { tools: [{ callId: "call-1", name: "bash", status: "running", output: "abc" }] },
 			}),
 		);
-		expect(first).toEqual([
-			{
-				type: "tool_update",
-				toolCallId: "call-1",
-				partialResult: { content: [{ type: "text", text: "abc" }] },
-			},
-		]);
-		const second = map(
-			event({
-				type: "tool_execution_update",
-				toolCallId: "call-1",
-				toolName: "bash",
-				output: { append: "def" },
-			}),
-		);
-		expect(second).toEqual([
+		expect(
+			map(
+				view({
+					live: { tools: [{ callId: "call-1", name: "bash", status: "running", output: "abcdef" }] },
+				}),
+			),
+		).toEqual([
 			{
 				type: "tool_update",
 				toolCallId: "call-1",
@@ -125,95 +110,27 @@ describe("createDurableEventMapper", () => {
 		]);
 	});
 
-	test("applies trimStart then append to the retained buffer", () => {
+	test("a committed tool-result entry ends a never-observed call with start then outcome", () => {
+		// The call ran entirely between two views: the abbreviated start keeps
+		// the tool description and touched-file metrics before the outcome.
 		const map = createDurableEventMapper();
-		map(
-			event({
-				type: "tool_execution_update",
-				toolCallId: "call-1",
-				toolName: "bash",
-				output: { set: "abcdef" },
-			}),
-		);
-		const trimmed = map(
-			event({
-				type: "tool_execution_update",
-				toolCallId: "call-1",
-				toolName: "bash",
-				output: { trimStart: 2, append: "z" },
-			}),
-		);
-		expect(trimmed).toEqual([
-			{
-				type: "tool_update",
-				toolCallId: "call-1",
-				partialResult: { content: [{ type: "text", text: "cdefz" }] },
-			},
-		]);
-	});
-
-	test("set replaces the retained buffer", () => {
-		const map = createDurableEventMapper();
-		map(
-			event({
-				type: "tool_execution_update",
-				toolCallId: "call-1",
-				toolName: "bash",
-				output: { append: "old" },
-			}),
-		);
-		const replaced = map(
-			event({
-				type: "tool_execution_update",
-				toolCallId: "call-1",
-				toolName: "bash",
-				output: { set: "fresh" },
-			}),
-		);
-		expect(replaced).toEqual([
-			{
-				type: "tool_update",
-				toolCallId: "call-1",
-				partialResult: { content: [{ type: "text", text: "fresh" }] },
-			},
-		]);
-	});
-
-	test("maps tool_execution_update without output to other", () => {
-		const map = createDurableEventMapper();
+		map(view());
 		expect(
 			map(
-				event({
-					type: "tool_execution_update",
-					toolCallId: "call-1",
-					toolName: "bash",
-					details: { x: 1 },
-				}),
-			),
-		).toEqual([{ type: "other" }]);
-	});
-
-	test("maps tool_execution_end with an erroring entry to tool_end", () => {
-		const map = createDurableEventMapper();
-		expect(
-			map(
-				event({
-					type: "tool_execution_end",
-					toolCallId: "call-1",
-					toolName: "bash",
-					entry: {
-						id: "e1",
-						model: [
-							{
-								role: "toolResult",
-								isError: true,
-								content: [{ type: "text", text: "boom" }],
-							},
-						],
-					},
+				view({
+					entries: [
+						toolResultEntry(7, {
+							role: "toolResult",
+							toolCallId: "call-1",
+							toolName: "bash",
+							isError: true,
+							content: [{ type: "text", text: "boom" }],
+						}),
+					],
 				}),
 			),
 		).toEqual([
+			{ type: "tool_start", toolCallId: "call-1", toolName: "bash", args: undefined },
 			{
 				type: "tool_end",
 				toolCallId: "call-1",
@@ -224,53 +141,158 @@ describe("createDurableEventMapper", () => {
 		]);
 	});
 
-	test("maps tool_execution_end without entry to an erroring tool_end and resets the buffer", () => {
+	test("committed endings precede newer live activity", () => {
+		// One combined revision: the previous message's entry commits while the
+		// next message's tool slot appears with retained output. The endings
+		// must come first — a late text_end would clear tool output the
+		// tool_start/tool_update just produced (reproduced misorder).
 		const map = createDurableEventMapper();
-		map(
-			event({
-				type: "tool_execution_update",
-				toolCallId: "call-1",
-				toolName: "bash",
-				output: { append: "stale" },
-			}),
-		);
+		map(view());
+		map(view({ live: live([{ type: "text", text: "report" }]) }));
 		expect(
 			map(
-				event({
-					type: "tool_execution_end",
-					toolCallId: "call-1",
-					toolName: "bash",
+				view({
+					entries: [{ id: 21, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "text", text: "report" }] }] }],
+					live: { tools: [{ callId: "call-2", name: "edit", status: "running", output: "patching" }] },
 				}),
 			),
 		).toEqual([
-			{
-				type: "tool_end",
-				toolCallId: "call-1",
-				toolName: "bash",
-				isError: true,
-				result: undefined,
-			},
-		]);
-		const after = map(
-			event({
-				type: "tool_execution_update",
-				toolCallId: "call-1",
-				toolName: "bash",
-				output: { append: "new" },
-			}),
-		);
-		expect(after).toEqual([
-			{
-				type: "tool_update",
-				toolCallId: "call-1",
-				partialResult: { content: [{ type: "text", text: "new" }] },
-			},
+			{ type: "text_end", content: "report" },
+			{ type: "message_end" },
+			{ type: "tool_start", toolCallId: "call-2", toolName: "edit", args: undefined },
+			{ type: "tool_update", toolCallId: "call-2", partialResult: { content: [{ type: "text", text: "patching" }] } },
 		]);
 	});
 
-	test("maps unrelated durable events to other", () => {
+	test("a message boundary resets the text baseline: consecutive messages never mix", () => {
+		// The next message's partial ("hello there") arrives in the same
+		// revision the previous message ("hello") commits. The boundary must
+		// start a fresh stream, not continue the old one as a delta.
 		const map = createDurableEventMapper();
-		expect(map(event({ type: "turn_start" }))).toEqual([{ type: "other" }]);
+		map(view());
+		map(view({ live: live([{ type: "text", text: "hello" }]) }));
+		expect(
+			map(
+				view({
+					entries: [{ id: 31, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "text", text: "hello" }] }] }],
+					live: live([{ type: "text", text: "hello there" }]),
+				}),
+			),
+		).toEqual([
+			{ type: "text_end", content: "hello" },
+			{ type: "message_end" },
+			{ type: "text_start" },
+			{ type: "text_delta", delta: "hello there" },
+		]);
+	});
+
+	test("a commit observed before the partial clears does not duplicate the text", () => {
+		// Defensive: the partial still carries the committed message's text.
+		// The baseline stays, so no second stream re-emits text_end's content.
+		const map = createDurableEventMapper();
+		map(view());
+		map(view({ live: live([{ type: "text", text: "hello" }]) }));
+		expect(
+			map(
+				view({
+					entries: [{ id: 41, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "text", text: "hello" }] }] }],
+					live: live([{ type: "text", text: "hello" }]),
+				}),
+			),
+		).toEqual([
+			{ type: "text_end", content: "hello" },
+			{ type: "message_end" },
+		]);
+		// The same partial's later growth is still a continuation of it.
+		expect(map(view({ live: live([{ type: "text", text: "hello world" }]) }))).toEqual([
+			{ type: "text_delta", delta: " world" },
+		]);
+	});
+
+	test("a committed assistant entry maps to message_end; entries never repeat", () => {
+		const map = createDurableEventMapper();
+		map(view());
+		const entries: Entry[] = [{ id: 9, kind: "pi.assistant" }];
+		expect(map(view({ entries }))).toEqual([{ type: "message_end" }]);
+		expect(map(view({ entries }))).toEqual([{ type: "other" }]);
+	});
+
+	test("a committed assistant entry closes its committed text exactly once", () => {
+		const map = createDurableEventMapper();
+		map(view());
+		const entries: Entry[] = [{ id: 11, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "text", text: "final answer" }] }] }];
+		expect(map(view({ entries }))).toEqual([
+			{ type: "text_end", content: "final answer" },
+			{ type: "message_end" },
+		]);
+		expect(map(view({ entries }))).toEqual([{ type: "other" }]);
+	});
+
+	test("committed text closes even when the commit cleared the streamed partial", () => {
+		// The SDK clears the live partial when it commits the entry: the watch
+		// saw the text grow, then one revision carries the cleared partial and
+		// the committed entry together. The committed text must still close.
+		const map = createDurableEventMapper();
+		map(view());
+		map(view({ live: live([{ type: "text", text: "partial" }]) }));
+		expect(
+			map(
+				view({
+					entries: [{ id: 5, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "text", text: "partial and final" }] }] }],
+				}),
+			),
+		).toEqual([
+			{ type: "text_end", content: "partial and final" },
+			{ type: "message_end" },
+		]);
+	});
+
+	test("a tool slot started from a committed entry carries the committed arguments", () => {
+		// The commit created the slot and cleared the partial in one revision:
+		// no streaming partial was ever observed, yet the arguments exist in
+		// the committed assistant entry.
+		const map = createDurableEventMapper();
+		map(view());
+		expect(
+			map(
+				view({
+					entries: [{ id: 3, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "toolCall", id: "call-9", name: "edit", arguments: { path: "notes.md" } }] }] }],
+					live: { tools: [{ callId: "call-9", name: "edit", status: "running" }] },
+				}),
+			),
+		).toEqual([
+			{ type: "message_end" },
+			{ type: "tool_start", toolCallId: "call-9", toolName: "edit", args: { path: "notes.md" } },
+		]);
+	});
+
+	test("a committed tool result without its own name borrows the committed call's name", () => {
+		const map = createDurableEventMapper();
+		map(view());
+		expect(
+			map(
+				view({
+					entries: [
+						{ id: 4, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "toolCall", id: "call-2", name: "edit", arguments: { path: "a.md" } }] }] },
+						toolResultEntry(6, { role: "toolResult", toolCallId: "call-2", isError: false, content: [{ type: "text", text: "ok" }] }),
+					],
+				}),
+			),
+		).toEqual([
+			{ type: "message_end" },
+			{ type: "tool_start", toolCallId: "call-2", toolName: "edit", args: { path: "a.md" } },
+			{ type: "tool_end", toolCallId: "call-2", toolName: "edit", isError: false, result: { content: [{ type: "text", text: "ok" }] } },
+		]);
+	});
+
+	test("historical entries in the baseline view never emit events", () => {
+		const map = createDurableEventMapper();
+		const baseline: Entry[] = [
+			toolResultEntry(1, { toolCallId: "old", toolName: "bash", isError: false }),
+			{ id: 2, kind: "pi.assistant" },
+		];
+		expect(map(view({ entries: baseline }))).toEqual([{ type: "other" }]);
+		expect(map(view({ entries: baseline }))).toEqual([{ type: "other" }]);
 	});
 });
 
