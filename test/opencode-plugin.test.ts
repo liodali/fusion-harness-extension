@@ -3079,6 +3079,52 @@ describe("owned executor stop", () => {
 		expect(status.stop.scouts[0]).toMatchObject({ state: "failed", error: "host interrupt rejected" });
 	});
 
+	test("a foreground 2.2.x-style scout cancellation adopts the stop's cancelled disposition", async () => {
+		// On the 2.2.x pins a foreground subagent never backgrounds (matrix row
+		// 7): an interrupted call resolves as a native error naming the
+		// cancelled child. A stop that engaged this exact scout makes that
+		// error the stop's terminal evidence — the tool result reports the
+		// adopted cancelled outcome, never the generic failure.
+		const tools = new Map<string, Tool>();
+		let entered!: () => void;
+		let rejectNative: ((error: Error) => void) | undefined;
+		const ready = new Promise<void>((resolve) => { entered = resolve; });
+		await setupTest({ location: { directory: "/workspace" },
+			session: { context: async () => [], hook: async () => {}, synthetic: async () => {}, interrupt: async ({ sessionID }) => { rejectNative?.(new Error(`Subagent cancelled (sessionID: ${sessionID})`)); } },
+			tool: { hook: async () => {}, list: async () => [{ id: "subagent", execute: async (_input, ctx) => { await ctx.progress({ sessionID: "scout-child" }); entered(); return await new Promise((_resolve, reject) => { rejectNative = reject; }); } }], transform: async (callback) => { callback({ add: (tool) => tools.set(tool.name, tool) }); } },
+		});
+		const scouting = tools.get("fusion_scout")!.execute({ questions: ["Where?"] }, context("one"));
+		await ready;
+		await tick();
+		await tools.get("fusion_stop")!.execute({ reason: "Stop the 2.2-style scout" }, context("one"));
+		const result = await scouting;
+		expect(result.metadata).toMatchObject({ childSessionID: "scout-child", status: "cancelled" });
+		expect(result.content).toContain("cancelled");
+		expect(result.content).not.toContain("Fusion scout failed");
+	});
+
+	test("a foreign child cancellation never adopts the stop disposition", async () => {
+		// The classification is exact-identity: a native error naming another
+		// child (or arriving without a stop that engaged this scout) keeps the
+		// generic failure path.
+		const tools = new Map<string, Tool>();
+		let entered!: () => void;
+		let rejectNative: ((error: Error) => void) | undefined;
+		const ready = new Promise<void>((resolve) => { entered = resolve; });
+		await setupTest({ location: { directory: "/workspace" },
+			session: { context: async () => [], hook: async () => {}, synthetic: async () => {}, interrupt: async () => { rejectNative?.(new Error("Subagent cancelled (sessionID: other-child)")); } },
+			tool: { hook: async () => {}, list: async () => [{ id: "subagent", execute: async (_input, ctx) => { await ctx.progress({ sessionID: "scout-child" }); entered(); return await new Promise((_resolve, reject) => { rejectNative = reject; }); } }], transform: async (callback) => { callback({ add: (tool) => tools.set(tool.name, tool) }); } },
+		});
+		const scouting = tools.get("fusion_scout")!.execute({ questions: ["Where?"] }, context("one"));
+		await ready;
+		await tick();
+		await tools.get("fusion_stop")!.execute({ reason: "Stop the scout" }, context("one"));
+		const result = await scouting;
+		expect(result.metadata).not.toHaveProperty("status");
+		expect(result.content).toContain("Fusion scout failed");
+		expect(result.content).toContain("Subagent cancelled (sessionID: other-child)");
+	});
+
 	test("a scout interruption that times out stays requested, never acknowledged", async () => {
 		const tools = new Map<string, Tool>();
 		let entered!: () => void;

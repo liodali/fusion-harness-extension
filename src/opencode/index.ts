@@ -1232,6 +1232,12 @@ export default {
 				const confirmed = (): boolean => current.state === "confirmed";
 				if (confirmed()) continue;
 				if (!record) scouts = [...scouts, current];
+				// The scope is visible on the stop record the moment a record
+				// joins it, before any interruption attempt: an interrupted
+				// foreground call settles in the scout tool's catch while this
+				// loop is still awaiting delivery, and its disposition
+				// classification reads the scout's stop record from here.
+				if (stop.scouts !== scouts) stop.scouts = scouts;
 				// A queued record adopts its published child reference here, so a
 				// later stop or the bus can send and confirm its delivery.
 				if (record && !record.childSessionID && candidate.childSessionID) record.childSessionID = candidate.childSessionID;
@@ -2785,18 +2791,35 @@ export default {
 						if (requestStarted && handle && run.runtime.status(handle).backgroundPending) transferTurnWaitToChild(run, handle.reference?.id);
 						addActiveTime(runBudget(run), commitBudgetClock(run) ?? 0);
 						disarmBudgetTimer(run);
-						// A failed native invocation may already have created a child.
-						// Retain its intent without guessing a reference from the host's
-						// session list: another scout's terminal event must never settle
-						// this request. Only request-bound evidence or explicit operator
-						// resolution can lift the childless record.
-						if (requestStarted) {
-							const intent = readScoutPending(run.adapterData?.fusionScoutPending);
-							if (intent && !intent.childSessionID) {
-								message = `${message} The submission's outcome is unresolved; new scout work stays blocked until exact request evidence is available or the operator resolves the record (/fusion-clean resolve-unproven-scout).`;
+						// v2.2.x pins never background a foreground subagent (matrix
+						// row 7): when a stop interrupts the child, the host resolves
+						// the call as a native error naming the cancelled child. A
+						// stop that engaged this exact scout plus the child identity
+						// make that error the stop's terminal evidence — adopt the
+						// cancelled disposition as the call's result, exactly as the
+						// backgrounded path adopts the row-12 notification. The stop
+						// manager's scout record still confirms independently from the
+						// child's terminal event, so nothing else is settled here.
+						const stoppedChildID = handle?.reference?.id;
+						const stopRecord = readExecutorStop(run.adapterData?.fusionStop);
+						const stopEngagedThisScout = stopRecord !== undefined && stopRecord.scouts?.some((entry) => entry.requestId === requestId) === true;
+						if (requestStarted && stopEngagedThisScout && stoppedChildID !== undefined && message === `Subagent cancelled (sessionID: ${stoppedChildID})`) {
+							const adopted = formatScoutResponse({ status: "cancelled", text: "", errorMessage: undefined, capped: false, usage: undefined });
+							response = { content: adopted.text, metadata: { childSessionID: stoppedChildID, status: "cancelled", capped: false, questions: questions.length } };
+						} else {
+							// A failed native invocation may already have created a child.
+							// Retain its intent without guessing a reference from the host's
+							// session list: another scout's terminal event must never settle
+							// this request. Only request-bound evidence or explicit operator
+							// resolution can lift the childless record.
+							if (requestStarted) {
+								const intent = readScoutPending(run.adapterData?.fusionScoutPending);
+								if (intent && !intent.childSessionID) {
+									message = `${message} The submission's outcome is unresolved; new scout work stays blocked until exact request evidence is available or the operator resolves the record (/fusion-clean resolve-unproven-scout).`;
+								}
 							}
+							response = { content: `Fusion scout failed: ${message}`, metadata: { error: message } };
 						}
-						response = { content: `Fusion scout failed: ${message}`, metadata: { error: message } };
 					} finally {
 						context.signal.removeEventListener("abort", onAbort);
 						activeScout = undefined;

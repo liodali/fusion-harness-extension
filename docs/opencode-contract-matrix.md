@@ -139,3 +139,13 @@ Fusion consumes is **additive** except one behavioral break:
    acceptance gate, which requires live acceptance before the declaration
    widens. The doctor therefore still warns on 2.3.x and 2.4.x hosts by
    design; the CI matrix pins 2.4.1 for model-free verification only.
+6. **CI regression surfaced by the 2.4 matrix (2026-11-29)**: PR #3's own run
+   failed the `native (2.2.5)` leg the same way (run 44922116571; checks are
+   not required, so it merged unnoticed). The 2.2.x pins never background a
+   foreground subagent (row 7), so an interrupted scout resolves as a native
+   error naming the cancelled child, and the tool's catch reported it as a
+   generic failure. Two fixes: the stop's scout scope is written to the stop
+   record before interruption attempts (the catch raced the scope
+   assignment), and the scout tool's catch adopts that exact-identity error
+   as the stop's cancelled disposition (`test:opencode-stop-native` green on
+   a real v2.2.5 host; the 2.3.2/2.4.1 legs re-verified unchanged).
