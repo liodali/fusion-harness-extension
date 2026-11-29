@@ -23,9 +23,10 @@ permissions:
 
 env:
   # The host versions the native surfaces are pinned and verified against
-  # (docs/opencode-contract-matrix.md; the 2.3.0 compatibility plan C5).
+  # (docs/opencode-contract-matrix.md; the 2.3.0 compatibility plan C5 and the
+  # 2.4.0/2.4.1 delta section).
   # Keep this list in sync with the matrix below.
-  OPENCODE_CLI_VERSIONS: '["2.2.5", "2.3.0"]'
+  OPENCODE_CLI_VERSIONS: '["2.2.5", "2.3.0", "2.3.2", "2.4.1"]'
 
 jobs:
   package:
@@ -70,8 +71,11 @@ jobs:
       fail-fast: false
       matrix:
         # Host versions the native surfaces are verified against (2.2.5
-        # regression baseline and 2.3.0, docs/opencode-contract-matrix.md).
-        opencode-cli-version: ['2.2.5', '2.3.0']
+        # regression baseline, 2.3.0, 2.3.2, and 2.4.1 — the 2.4 notification
+        # envelope rename; 2.4.0 itself is type-supported but its strict
+        # OpenTUI 0.9.4 peer range predates the 2.4.1 relaxation, so live
+        # acceptance pins 2.4.1, docs/opencode-contract-matrix.md).
+        opencode-cli-version: ['2.2.5', '2.3.0', '2.3.2', '2.4.1']
     env:
       OPENCODE_CLI_VERSION: ${{ matrix.opencode-cli-version }}
     steps:
