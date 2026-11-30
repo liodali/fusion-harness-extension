@@ -5,18 +5,11 @@ on:
   push:
     tags:
       - 'v*'
+  # Every pull request: the package and native matrix checks below are
+  # REQUIRED on main through the require-pr-on-default ruleset, so the run
+  # must exist for every PR regardless of which paths changed. Keep the
+  # native matrix job names stable — the ruleset pins their exact contexts.
   pull_request:
-    paths:
-      - '.github/workflows/package-opencode.yml'
-      - 'package.json'
-      - 'bun.lock'
-      - 'src/**'
-      - 'examples/opencode/**'
-      - 'docs/install.md'
-      - 'scripts/check-syntax.mjs'
-      - 'scripts/build-opencode-package.mjs'
-      - 'scripts/generate-agent-markdown.mjs'
-      - 'test/**'
 
 permissions:
   contents: read
