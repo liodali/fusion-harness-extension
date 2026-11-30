@@ -167,3 +167,11 @@ Fusion consumes is **additive** except one behavioral break:
    mid-replay duplicate (two CI 2.4.1 legs; both fully green on retry). The
    native-surface fixture polls each pinned read to its settled state — the
    row-2 discipline applied to the rows 4/5 assertions.
+9. **Required CI (2026-11-30)**: the five verification checks (`package` and
+   the four `native (<version>)` matrix jobs) are required on `main` through
+   the `require-pr-on-default` ruleset (non-strict: no up-to-date-with-main
+   requirement), and the workflow runs on every pull request so the checks
+   always exist. A failed or missing check now blocks the merge — the 2.2.5
+   stop bug and the 2.4.x registry flakes previously merged past red legs
+   precisely because nothing gated on them. Changing the native matrix job
+   names requires updating the ruleset's pinned contexts in step.
