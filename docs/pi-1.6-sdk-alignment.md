@@ -86,8 +86,12 @@ the clean typecheck against 1.6.0 and the passing suite. The OpenCode TUI
     progress history and clears the live output from it) and ends the
     message (`message_end`). Committed endings are emitted in transcript
     order before newer live activity, and message boundaries reset the
-    streamed text/thinking baselines, so a combined revision never lets a
-    late ending wipe newer tool output or mix consecutive messages' text.
+    streamed text/thinking baselines unconditionally — content equality is
+    not identity: the SDK clears the partial at commit, so a partial that
+    matches the committed reply is the next message's own prefix and still
+    starts its own stream — so a combined revision never lets a late ending
+    wipe newer tool output, mix consecutive messages' text, or swallow a
+    new message's leading text.
   - `scout-tools.ts`: `Context` now imports from
     `@earendil-works/chord/context`; `ToolExecutionResult.content` became
     `.output`; the cap wrapper is generic so the wrapped read tool's park
