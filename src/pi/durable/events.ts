@@ -49,19 +49,6 @@ function committedAssistantText(entry: TranscriptEntry): string {
 	return text;
 }
 
-/** The committed thinking of one assistant entry, same accumulation as the
- * live partial — the thinking baseline resets against it at the message
- * boundary. */
-function committedAssistantThinking(entry: TranscriptEntry): string {
-	const message = entry?.model?.[0] as { content?: unknown } | undefined;
-	const content = message && Array.isArray(message.content) ? (message.content as PartialBlock[]) : [];
-	let thinking = "";
-	for (const block of content) {
-		if (block?.type === "thinking" && typeof block.thinking === "string") thinking += block.thinking;
-	}
-	return thinking;
-}
-
 /** The committed tool calls of one assistant entry, keyed by call ID. Same
  * shape as the live partial's blocks, but authoritative: a watch that never
  * observed the streaming partial (the SDK clears it on commit, and a watch
@@ -171,12 +158,17 @@ export function createDurableEventMapper(): (view: ConversationView) => Executor
 				// Message boundary: reset the streamed baselines so the next
 				// message's partial starts a fresh stream instead of continuing
 				// this one (a combined revision can already carry the next
-				// message's partial here). Keep a baseline that still equals the
-				// committed content — the commit can be observed before the SDK
-				// clears the partial, and re-emitting that text would duplicate
-				// the text_end above.
-				if (nextText !== committedText) text = "";
-				if (nextThinking !== committedAssistantThinking(entry)) thinking = "";
+				// message's partial here). Content equality is not identity: the
+				// SDK clears the partial when it commits the entry, so a partial
+				// that reads the same text as the committed reply is the NEXT
+				// message's own prefix, not a ghost of this one. Keeping the
+				// baseline on equality would swallow that prefix — its later
+				// growth would emit only the suffix with no text_start, and the
+				// UI would render a stream missing its beginning. The committed
+				// entry is processed exactly once (seenEntries), so the reset
+				// cannot duplicate the text_end above.
+				text = "";
+				thinking = "";
 			}
 		}
 		seeded = true;

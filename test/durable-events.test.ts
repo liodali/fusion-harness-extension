@@ -186,9 +186,13 @@ describe("createDurableEventMapper", () => {
 		]);
 	});
 
-	test("a commit observed before the partial clears does not duplicate the text", () => {
-		// Defensive: the partial still carries the committed message's text.
-		// The baseline stays, so no second stream re-emits text_end's content.
+	test("a new reply that matches the committed text still emits its own prefix", () => {
+		// Combined revision: the committed reply "hello" and the next message's
+		// partial, which so far also reads "hello". Content equality is not
+		// identity — the SDK clears the partial at commit, so the equal partial
+		// is the new message's own prefix. It must emit text_start with its
+		// leading text; otherwise the later growth continues the stale baseline
+		// and the UI renders a stream missing its beginning.
 		const map = createDurableEventMapper();
 		map(view());
 		map(view({ live: live([{ type: "text", text: "hello" }]) }));
@@ -202,10 +206,33 @@ describe("createDurableEventMapper", () => {
 		).toEqual([
 			{ type: "text_end", content: "hello" },
 			{ type: "message_end" },
+			{ type: "text_start" },
+			{ type: "text_delta", delta: "hello" },
 		]);
-		// The same partial's later growth is still a continuation of it.
+		// The new message's growth continues its own stream, prefix intact.
 		expect(map(view({ live: live([{ type: "text", text: "hello world" }]) }))).toEqual([
 			{ type: "text_delta", delta: " world" },
+		]);
+	});
+
+	test("new thinking that matches the committed thinking still restarts the stream", () => {
+		const map = createDurableEventMapper();
+		map(view());
+		map(view({ live: live([{ type: "thinking", thinking: "hm" }]) }));
+		expect(
+			map(
+				view({
+					entries: [{ id: 61, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "thinking", thinking: "hm" }] }] }],
+					live: live([{ type: "thinking", thinking: "hm" }]),
+				}),
+			),
+		).toEqual([
+			{ type: "message_end" },
+			{ type: "reasoning_start" },
+			{ type: "reasoning_delta", delta: "hm" },
+		]);
+		expect(map(view({ live: live([{ type: "thinking", thinking: "hmm" }]) }))).toEqual([
+			{ type: "reasoning_delta", delta: "m" },
 		]);
 	});
 
