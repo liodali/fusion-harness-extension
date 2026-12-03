@@ -67,6 +67,13 @@ try {
     await cp(join(repo, "examples/opencode/agents"), join(project, ".opencode/agents"), { recursive: true });
     await writeFile(join(project, ".opencode/plugins/fusion.ts"), 'export { default } from "../fusion/opencode/index.ts";\n');
   }
+  await writeFile(join(project, "fixture.txt"), "seed\n");
+  await writeFile(join(project, "second.txt"), "seed\n");
+  await writeFile(join(project, "AGENTS.md"), "Disposable acceptance project. Only fixture.txt and second.txt may change. Verify a file's contents with read; no build or test suite exists. Return the Fusion JSON report immediately after the requested check.\n");
+  for (const args of [["init", "-q"], ["add", "fixture.txt", "second.txt", "AGENTS.md"], ["-c", "user.name=Fusion Acceptance", "-c", "user.email=acceptance@local", "commit", "-qm", "seed"]]) {
+    const initialized = spawnSync("git", args, { cwd: project, encoding: "utf8" });
+    assert.equal(initialized.status, 0, `Could not initialize the disposable project: ${initialized.stderr}`);
+  }
   // Loads after the Fusion plugin: configures the executor model against the
   // live catalog before any run, and observes the bus and Fusion tool calls as
   // in-process evidence. In checkout mode that order comes from discovery-name
@@ -82,14 +89,14 @@ export default { id: "fusion-parity-observer", async setup(ctx) {
   // Every recorded entry carries a shared monotonic sequence number: the
   // fixture scopes summary text and review/audit evidence to run windows by
   // sequence, so a reused session can never serve a previous run's evidence.
-  const record = { n: 0, configure: null, appVersion: null, sessionSurface: { prompt: "missing", switchAgent: "missing", synthetic: "missing" }, timeline: [], failedCalls: [], textsEntries: [], terminals: [], usageEvents: 0, failed: [] };
+  const record = { n: 0, configure: null, appVersion: null, sessionSurface: { prompt: "missing", switchAgent: "missing", synthetic: "missing" }, timeline: [], failedCalls: [], textsEntries: [], terminals: [], usageEvents: 0, failed: [], streamEnded: false, streamError: null };
   let seq = 0;
   record.appVersion = ctx.app?.version ?? null;
   record.sessionSurface = { prompt: typeof ctx.session.prompt, switchAgent: typeof ctx.session.switchAgent, synthetic: typeof ctx.session.synthetic };
   const write = async () => { record.n = seq; await writeFile(join(ctx.location.directory, "parity-observer.json"), JSON.stringify(record)); };
   await ctx.tool.hook("execute.after", async (event) => {
     if (typeof event.tool !== "string") return;
-    const entry = { n: ++seq, tool: event.tool, sessionID: event.sessionID ?? null, status: event.status ?? null, input: event.input === undefined ? null : JSON.stringify(event.input).slice(0, 400), result: JSON.stringify(event.result ?? null).slice(0, 1200), action: event.result?.metadata?.action ?? null, child: event.result?.metadata?.childSessionID ?? null };
+    const entry = { n: ++seq, tool: event.tool, sessionID: event.sessionID ?? null, status: event.status ?? null, input: event.input === undefined ? null : JSON.stringify(event.input).slice(0, 400), result: JSON.stringify(event.result ?? null).slice(0, 1200), action: event.result?.metadata?.action ?? null, outcome: event.result?.metadata?.status ?? "completed", child: event.result?.metadata?.childSessionID ?? null };
     if (event.status === "completed") record.timeline.push(entry);
     else if (event.tool.startsWith("fusion_")) record.failedCalls.push(entry);
     await write();
@@ -112,7 +119,7 @@ export default { id: "fusion-parity-observer", async setup(ctx) {
       record.textsEntries.push({ n: ++seq, sessionID: event.data.sessionID, text: event.data.text });
       await write();
     }
-  } catch {} } })();
+  } catch {} } })().catch(async (error) => { record.streamError = String(error).slice(0, 400); await write(); }).finally(async () => { record.streamEnded = true; await write(); });
   try {
     const tools = await ctx.tool.list();
     const configure = tools.find((tool) => tool.id === "fusion_configure");
@@ -125,9 +132,11 @@ export default { id: "fusion-parity-observer", async setup(ctx) {
   await write();
 } };
 `);
-  await writeFile(join(project, "opencode.json"), JSON.stringify({ permissions: [
+  await writeFile(join(project, "opencode.json"), JSON.stringify({ automations: false, permissions: [
     ...["shell", "external_directory", "webfetch", "websearch", "skill", "glob", "grep", "read", "edit"].map((action) => ({ action, resource: "*", effect: "deny" })),
     ...["read", "edit"].flatMap((action) => ["fixture.txt", "second.txt", "*/fixture.txt", "*/second.txt"].map((resource) => ({ action, resource, effect: "allow" }))),
+    ...["AGENTS.md", "*/AGENTS.md", ".", project].map((resource) => ({ action: "read", resource, effect: "allow" })),
+    ...["git diff*", "git status*"].map((resource) => ({ action: "shell", resource, effect: "allow" })),
   ], ...(packageTarball ? { plugins: ["../node_modules/fusion-opencode", "./parity-observer"] } : {}) }));
   const env = Object.fromEntries(["PATH", "HOME", "SHELL", "TMPDIR", "LANG", "SYSTEMROOT"].filter((key) => process.env[key]).map((key) => [key, process.env[key]]));
   for (const [key, folder] of Object.entries({ XDG_DATA_HOME: "data", XDG_CONFIG_HOME: "config", XDG_CACHE_HOME: "cache", XDG_STATE_HOME: "state" })) env[key] = join(root, folder);
@@ -239,10 +248,11 @@ export default { id: "fusion-parity-observer", async setup(ctx) {
     if (hostVersion === "unknown" && observer.appVersion) hostVersion = observer.appVersion;
     result.versions = { opencodeHost: hostVersion, bun: Bun.version };
   }
-  const created = await post("/api/session", { model: { providerID: provider, id: modelId }, ...(variant ? { variant } : {}) });
+  const created = await post("/api/session", { model: { providerID: provider, id: modelId, ...(variant ? { variant } : {}) } });
   assert.equal(created.status, 200, `Session create failed (${created.status})`);
   const sessionBody = await created.json();
   const sessionID = sessionBody.id ?? sessionBody.data?.id;
+  if (variant) assert.equal((sessionBody.model ?? sessionBody.data?.model)?.variant, variant, "The supervisor did not adopt the requested model variant");
   assert.ok(typeof sessionID === "string" && sessionID, `Session create returned no ID: ${JSON.stringify(sessionBody).slice(0, 200)}`);
   result.sessionID = sessionID;
   const commandOn = async (sid, name, text) => {
@@ -308,8 +318,8 @@ export default { id: "fusion-parity-observer", async setup(ctx) {
     if (((await readObserver())?.textsEntries ?? []).some((entry) => entry.sessionID === label.current && entry.n > (label.startN ?? -1) && String(entry.text).includes("## Fusion summary"))) return { runActive: false, resetBySupervisor: true };
     throw new Error(`No session owns a Fusion run (${failures.join(" | ")})`);
   };
-  // Wait for the run to settle: one status probe per observed turn end (any
-  // session — executor children end turns too). A supervisor turn that stays
+  // Wait for the run to settle: probe on observed tool/message progress as
+  // well as turn ends. A supervisor turn that stays
   // silent well after its delegation settled is the upstream parent-completion
   // gap (anomalyco/opencode#36349): report it as stuck for recovery.
   const waitForSettled = async (name, control, deadlineMs) => {
@@ -319,11 +329,19 @@ export default { id: "fusion-parity-observer", async setup(ctx) {
     let baseline = startBaseline;
     let last;
     let lastEvent = Date.now();
+    let activitySequence = observer.n ?? 0;
     while (Date.now() < deadline) {
       const turnDeadline = Date.now() + Math.min(deadline - Date.now(), 300000);
       let silent = 0;
       for (;;) {
         observer = await readObserver();
+        if (!observer) { await delay(500); continue; }
+        if (observer.streamEnded) throw new Error(`Native observation stream ended: ${observer.streamError ?? "no error reported"}`);
+        // A multi-step run can keep making tool progress without a terminal
+        // event. Silence is measured from observed activity, not merely the
+        // previous turn end; otherwise a healthy revise/final-fix sequence
+        // is interrupted while its supervisor is still reviewing the files.
+        if ((observer.n ?? 0) > activitySequence) { activitySequence = observer.n; baseline = observer.terminals.length; lastEvent = Date.now(); break; }
         if (observer.terminals.length > baseline) { baseline = observer.terminals.length; lastEvent = Date.now(); break; }
         silent = Date.now() - lastEvent;
         if (silent > 150000) {
@@ -339,31 +357,27 @@ export default { id: "fusion-parity-observer", async setup(ctx) {
       // A settled run deactivates in ephemeral mode and stays armed with phase
       // "complete" in persistent mode; both are completion.
       if (last.runActive === false || last.phase === "complete") return { status: last, observer };
-      if (last.incomplete || last.uncertain) throw new Error(`${name} ended unhealthy: ${JSON.stringify(last).slice(0, 500)}`);
-      if (baseline - startBaseline > 12) throw new Error(`${name} needed more turns than the settle budget allows: ${JSON.stringify(last).slice(0, 400)}`);
+      // Background submissions deliberately retain uncertainty until exact
+      // completion proof is adopted. They are expected intermediate states,
+      // never permission to resubmit or evidence that the protocol finished.
+      const awaitingProof = last.reconciling === true || (last.backgroundPending === true && last.pending && ["reconcile", "wait"].includes(last.guidedRecovery?.action));
+      if (last.incomplete || (last.uncertain && !awaitingProof)) throw new Error(`${name} ended unhealthy: ${JSON.stringify(last).slice(0, 500)}`);
+      const supervisorEnds = observer.terminals.slice(startBaseline).filter((entry) => entry.sessionID === control.current && ["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"].includes(entry.type)).length;
+      if (supervisorEnds > 12) throw new Error(`${name} needed more supervisor turns than the settle budget allows: ${JSON.stringify(last).slice(0, 400)}`);
     }
     throw new Error(`${name} did not settle within ${deadlineMs}ms (last: ${JSON.stringify(last).slice(0, 400)})`);
   };
-  // Drive one full protocol run through /fusion-run, recovering once from the
-  // upstream parent-completion gap by interrupting the stuck supervisor turn,
-  // cleaning the settled run, and reissuing.
+  // Drive exactly one run. A missing completion remains a failure with its
+  // evidence retained; never interrupt/clean/reissue automatically to turn a
+  // stalled run into a passing retry.
   const driveRun = async (name, issuer, task) => {
-    for (let attempt = 1; attempt <= 2; attempt++) {
       const timelineFrom = ((await readObserver())?.timeline ?? []).length;
       const startN = ((await readObserver())?.n ?? 0);
       const supervisor = await issueRun(issuer, task);
       const control = { current: supervisor, issuer, startN };
-      const outcome = await waitForSettled(`${name} (attempt ${attempt})`, control, 480000);
-      if (!outcome.stuck) return { ...outcome, control, timelineFrom, startN };
-      result.steps.push({ label: name, attempt, stuck: true, recovery: "interrupt + clean + reissue (upstream parent-completion gap)" });
-      const interrupted = await fetch(`${url}/api/session/${supervisor}/interrupt`, { method: "POST", headers: { authorization: authHeader, "content-type": "application/json" }, body: "{}", signal: AbortSignal.timeout(15000) });
-      result.steps.push({ label: name, attempt, interruptStatus: interrupted.status });
-      await delay(5000);
-      try { result.steps.push({ label: name, attempt, cleanAfterStuck: (await commandPayloadOn(control.current, "fusion-clean", "Fusion clean")).text }); }
-      catch (error) { result.steps.push({ label: name, attempt, cleanAfterStuck: String(error) }); }
-      await delay(1000);
-    }
-    throw new Error(`${name}: the supervisor turn repeatedly failed to complete after its executor child (upstream parent-completion gap, anomalyco/opencode#36349)`);
+      const outcome = await waitForSettled(name, control, 480000);
+      if (outcome.stuck) throw new Error(`${name}: no supervisor/worker progress was observed after executor completion; ownership was not cleared and no replacement run was submitted`);
+      return { ...outcome, control, timelineFrom, startN };
   };
   // Read-evidence parsing: the claimed review/audit must target the exact
   // fixture path (basename match, so unrelated files like fixture-notes.md
@@ -382,6 +396,20 @@ export default { id: "fusion-parity-observer", async setup(ctx) {
     try { const parsed = JSON.parse(entry.result ?? "null"); return typeof parsed === "string" ? parsed : JSON.stringify(parsed); }
     catch { return String(entry.result ?? ""); }
   };
+  const assertUsageAccounting = (usage, minimumTurns, label) => {
+    const reported = usage?.turns?.reported;
+    const missing = usage?.turns?.missing;
+    assert.ok(Number.isSafeInteger(reported) && reported >= 0 && Number.isSafeInteger(missing) && missing >= 0, `${label} lacks usage coverage counts`);
+    assert.ok(reported + missing >= minimumTurns, `${label} lost worker turns: ${JSON.stringify(usage)}`);
+    assert.equal(usage.available, reported > 0, `${label} misstates accounting availability`);
+    if (missing > 0) assert.equal(usage.complete, false, `${label} claims complete usage despite missing readings`);
+    if (reported > 0) assert.ok(usage.inputTokens > 0, `${label} has no real input reading: ${JSON.stringify(usage)}`);
+    else {
+      assert.equal(usage.inputTokens, undefined, `${label} invented input tokens`);
+      assert.equal(usage.cost, undefined, `${label} invented cost`);
+      assert.ok(typeof usage.reason === "string" && usage.reason.length > 0, `${label} does not explain unavailable usage`);
+    }
+  };
   const task1 = 'Start with one fusion_scout question about this workspace. Then run the full Fusion protocol to create fixture.txt containing exactly "alpha" followed by a single newline. Review the file, revise it to exactly "beta" followed by a single newline, audit it against this instruction, and apply the final fix so it contains exactly "gamma" followed by a single newline. Finish with the Fusion summary. Do NOT call fusion_reset afterwards: leave the finished run in place for the user to inspect.';
   const run1 = await driveRun("run 1", sessionID, task1);
   result.supervisor1 = run1.control.current;
@@ -395,18 +423,31 @@ export default { id: "fusion-parity-observer", async setup(ctx) {
   // space, and the reads must target the changed fixture file — an unrelated
   // search or a directory listing cannot satisfy the claimed review or
   // acceptance audit.
-  const delegates1 = timeline1.filter((entry) => entry.tool === "fusion_delegate" && entry.status === "completed");
+  const isSettledDelegation = (entry) => ["fusion_delegate", "fusion_reconcile"].includes(entry.tool) && entry.status === "completed" && typeof entry.action === "string" && entry.outcome === "completed";
+  // A backgrounded delegation's settled evidence is its reconciliation, but
+  // the supervisor's verification read can land between the SUBMISSION and
+  // that reconciliation (recovery guidance says inspect the worker and
+  // workspace while the notification is pending). Review windows therefore
+  // open at the delegation submission — the fusion_delegate call whose
+  // recorded metadata names the action — and fall back to the settled entry
+  // when the submission metadata was truncated away.
+  const recordedMeta = (entry) => { try { return JSON.parse(entry.result ?? "null")?.metadata ?? null; } catch { return null; } };
+  const actionSubmission = (calls, action, settled) => {
+    const submission = calls.find((entry) => entry.tool === "fusion_delegate" && [recordedMeta(entry)?.action ?? null, recordedMeta(entry)?.fusion?.action ?? null].includes(action));
+    return submission?.n ?? settled?.n ?? Number.POSITIVE_INFINITY;
+  };
+  const delegates1 = timeline1.filter(isSettledDelegation);
   const actions = delegates1.map((entry) => entry.action);
   const children = [...new Set(delegates1.filter((call) => call.child).map((call) => call.child))];
-  const execute1 = timeline1.find((entry) => entry.tool === "fusion_delegate" && entry.action === "execute");
-  const revise1 = timeline1.find((entry) => entry.tool === "fusion_delegate" && entry.action === "revise");
-  const finalFix1 = timeline1.find((entry) => entry.tool === "fusion_delegate" && entry.action === "final_fix");
+  const execute1 = delegates1.find((entry) => entry.action === "execute");
+  const revise1 = delegates1.find((entry) => entry.action === "revise");
+  const finalFix1 = delegates1.find((entry) => entry.action === "final_fix");
   const fixtureReads1 = timeline1.filter((entry) => entry.tool === "read" && entry.sessionID === control1.current && readTarget(entry) === "fixture.txt");
   // Review: a read of the changed fixture whose captured result shows the
   // executed stage; audit: a distinct read showing the staged state the
   // requirements audit re-examines before the final fix.
-  const review1 = execute1 !== undefined && revise1 !== undefined && fixtureReads1.some((read) => read.n > execute1.n && read.n < revise1.n && readResult(read).includes("alpha"));
-  const audit1 = revise1 !== undefined && finalFix1 !== undefined && fixtureReads1.some((read) => read.n > revise1.n && read.n < finalFix1.n && readResult(read).includes("beta"));
+  const review1 = execute1 !== undefined && revise1 !== undefined && fixtureReads1.some((read) => read.n > actionSubmission(timeline1, "execute", execute1) && read.n < actionSubmission(timeline1, "revise", revise1) && readResult(read).includes("alpha"));
+  const audit1 = revise1 !== undefined && finalFix1 !== undefined && fixtureReads1.some((read) => read.n > actionSubmission(timeline1, "revise", revise1) && read.n < actionSubmission(timeline1, "final_fix", finalFix1) && readResult(read).includes("beta"));
   const summary1 = (observer1.textsEntries ?? []).filter((entry) => entry.sessionID === control1.current && entry.n > (run1.startN ?? -1) && String(entry.text).includes("## Fusion summary"));
   result.runs.push({ task: 1, fixture, actions, children, scout: timeline1.some((call) => call.tool === "fusion_scout"), summary: summary1.length > 0, reviewBetweenExecuteAndRevise: review1, auditBetweenReviseAndFinalFix: audit1 });
   assert.equal(fixture, "gamma\n", `Run 1 fixture content was ${JSON.stringify(fixture)}`);
@@ -417,12 +458,12 @@ export default { id: "fusion-parity-observer", async setup(ctx) {
   assert.ok(result.runs[0].reviewBetweenExecuteAndRevise, "Run 1 performed no supervisor file review between its execute and revise delegations");
   assert.ok(result.runs[0].auditBetweenReviseAndFinalFix, "Run 1 performed no supervisor acceptance audit between its revise and final_fix delegations");
   assert.ok(observer1.usageEvents > 0, "No session.usage.updated events were observed on the bus");
-  // Stats parity: real usage totals from observed readings.
+  // Stats parity: retain real readings and explicitly count missing ones.
+  // Background notification proof does not itself contain worker usage;
+  // coverage must remain partial instead of inventing a complete total.
   const stats1 = JSON.parse((await commandPayloadOn(control1.current, "fusion-stats", "Fusion stats")).text);
   result.stats1 = stats1.usage;
-  assert.equal(stats1.usage.available, true, `Run 1 usage was unavailable: ${JSON.stringify(stats1.usage)}`);
-  assert.ok(stats1.usage.inputTokens > 0, `Run 1 input tokens were ${stats1.usage.inputTokens}`);
-  assert.ok(stats1.usage.turns.reported >= 3, `Run 1 reported turns were ${JSON.stringify(stats1.usage.turns)}`);
+  assertUsageAccounting(stats1.usage, 4, "Run 1");
   // Cross-session recovery presentation (the M6.5 deferred item): a session
   // that does not own the run sees the not-attached record with the owning
   // run's identity, refused reattachment, and explicit operator resolution.
@@ -462,20 +503,20 @@ export default { id: "fusion-parity-observer", async setup(ctx) {
   const observer2 = run2.observer;
   const calls2 = observer2.timeline.slice(run2.timelineFrom);
   const second = await readFile(join(project, "second.txt"), "utf8");
-  const actions2 = calls2.filter((call) => call.tool === "fusion_delegate" && call.status === "completed").map((call) => call.action);
-  const execute2 = calls2.find((call) => call.tool === "fusion_delegate" && call.action === "execute");
+  const delegates2 = calls2.filter(isSettledDelegation);
+  const actions2 = delegates2.map((call) => call.action);
+  const execute2 = delegates2.find((call) => call.action === "execute");
   const secondReads2 = calls2.filter((call) => call.tool === "read" && call.sessionID === control2.current && readTarget(call) === "second.txt");
-  const review2 = execute2 !== undefined && secondReads2.some((read) => read.n > execute2.n && readResult(read).includes("delta"));
+  const review2 = execute2 !== undefined && secondReads2.some((read) => read.n > actionSubmission(calls2, "execute", execute2) && readResult(read).includes("delta"));
   const summary2 = (observer2.textsEntries ?? []).filter((entry) => entry.sessionID === control2.current && entry.n > (run2.startN ?? -1) && String(entry.text).includes("## Fusion summary"));
-  result.runs.push({ task: 2, fixture: second, actions: actions2, children: [...new Set(calls2.filter((call) => call.tool === "fusion_delegate" && call.child).map((call) => call.child))], scout: calls2.some((call) => call.tool === "fusion_scout"), summary: summary2.length > 0, reviewAfterExecute: review2 });
+  result.runs.push({ task: 2, fixture: second, actions: actions2, children: [...new Set(delegates2.filter((call) => call.child).map((call) => call.child))], scout: calls2.some((call) => call.tool === "fusion_scout"), summary: summary2.length > 0, reviewAfterExecute: review2 });
   assert.equal(second, "delta\n", `Run 2 second.txt content was ${JSON.stringify(second)}`);
   assert.ok(actions2.length > 0 && actions2[0] === "execute", `Run 2 delegation sequence was ${JSON.stringify(actions2)}`);
   assert.ok(result.runs[1].reviewAfterExecute, "Run 2 performed no supervisor file review of second.txt after its execute delegation");
   assert.ok(result.runs[1].summary, "Run 2 final turn did not carry the Fusion summary heading");
   const stats2 = JSON.parse((await commandPayloadOn(control2.current, "fusion-stats", "Fusion stats")).text);
   result.stats2 = stats2.usage;
-  assert.equal(stats2.usage.available, true, `Run 2 usage was unavailable: ${JSON.stringify(stats2.usage)}`);
-  assert.ok(stats2.usage.inputTokens > 0, `Run 2 input tokens were ${stats2.usage.inputTokens}`);
+  assertUsageAccounting(stats2.usage, 1, "Run 2");
   const modeOff = (await commandPayloadOn(control2.current, "fusion-mode", "Fusion mode", "off")).text;
   result.modeOff = modeOff;
   assert.ok(modeOff.includes("persistent mode disabled"), `Mode off said ${modeOff}`);

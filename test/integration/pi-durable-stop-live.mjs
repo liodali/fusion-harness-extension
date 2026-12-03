@@ -6,6 +6,7 @@ import {cp,mkdir,mkdtemp,readFile,readdir,rm,writeFile,access} from 'node:fs/pro
 import {homedir,tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {writeArtifact} from './artifact.mjs';
+import {getSupportedThinkingLevels} from '@earendil-works/pi-ai';
 if(process.env.FUSION_PI_STOP_LIVE!=='1') throw Error('Opt in with FUSION_PI_STOP_LIVE=1; this fixture consumes model tokens.');
 const spec=process.env.FUSION_PI_STOP_MODEL;
 if(!spec)throw Error('Set FUSION_PI_STOP_MODEL to a configured provider/model.');
@@ -24,6 +25,7 @@ try{
  process.env.PI_CODING_AGENT_DIR=agentDir;process.env.FUSION_OWNERSHIP_DIR=join(root,'ownership');
  const catalog=JSON.parse(await readFile(join(agentDir,'models-store.json'),'utf8'));
  const entry=catalog[provider]?.models.find(m=>m.id===modelId);assert.ok(entry,'Configured executor model must exist');const model={...entry,provider};
+ const supported=getSupportedThinkingLevels(model);const thinking=supported.includes('low')?'low':supported[0];assert.ok(thinking,'Configured executor must support a thinking level');result.thinking=thinking;
  const {createDurableExecutorBackend}=await import('../../src/pi/durable/backend.ts');
  // Pi owns one Durable harness. Bind the fixture and restored supervisor to
  // the same real backend; two concurrent harness schedulers are not a Pi lifecycle.
@@ -39,7 +41,7 @@ try{
   const ctx={cwd:project,sessionManager:{getSessionId:()=> 'durable-stop-supervisor'},hasUI:true,mode:'rpc',scopedModels:[],modelRegistry:{find:(p,id)=>p===provider&&id===modelId?model:undefined,getAvailable:()=>[model]},waitForIdle:async()=>{},ui:{notify:m=>notices.push(m),input:async()=>'',select:async(_title,options)=>options[0],confirm:async()=>true,setWidget:()=>{}}};
   return {tools,commands,hooks,notices,ctx,call:(name,input={})=>tools.get(name).execute('stop-live-call',input,undefined,undefined,ctx)};
  }
- sourceHandle=await source.createExecutor({cwd:project,model,thinking:'off'});
+ sourceHandle=await source.createExecutor({cwd:project,model,thinking});
  const requestId='durable-stop-original';let started;
  const observed=new Promise(r=>{started=r;});
  const startedAt=Date.now();
@@ -50,7 +52,7 @@ try{
  const toolStartedAt=Date.now();result.toolObserved=true;
  // Recovery injection: the original worker is real and running; only the
  // supervisor observation is represented as interrupted, with exact identity.
- const run={runId:'live-durable-stop',cwd:project,task:'Stop the running Durable executor',originalTask:'Stop the running Durable executor',brief:'Wait then write the test marker',backend:'durable',conversationId:Number(sourceHandle.resumeRef()),pending:{action:'execute',requestId},executor:{provider,modelId,label:spec,thinking:'off'},status:'interrupted',revisions:0,results:{},updatedAt:new Date().toISOString()};
+ const run={runId:'live-durable-stop',cwd:project,task:'Stop the running Durable executor',originalTask:'Stop the running Durable executor',brief:'Wait then write the test marker',backend:'durable',conversationId:Number(sourceHandle.resumeRef()),pending:{action:'execute',requestId},executor:{provider,modelId,label:spec,thinking},status:'interrupted',revisions:0,results:{},updatedAt:new Date().toISOString()};
  await writeRun(runsDir(agentDir),run);
  fixture=host();await fixture.commands.get('fusion-resume').handler('',fixture.ctx);
  assert.ok(fixture.notices.some(n=>n.includes('Resumed interrupted Fusion run')), 'Fusion must attach the exact pending conversation');
@@ -66,6 +68,7 @@ try{
  assert.ok(fixture.notices.some(n=>n.includes('Resumed interrupted Fusion run')),'Restart must recover pending work');
  const refused=await fixture.call('fusion_delegate',{action:'revise',brief:'Do more work'});assert.match(refused.content[0].text,/was stopped/);result.restartGuard=true;
  const recovered=await bounded(fixture.call('fusion_delegate',{action:'resume',brief:'resume'}),20000,'exact result reconciliation');
+ result.recoveryError=recovered.details?.error??null;
  const recoveredRun=await readRun(runsDir(agentDir),run.runId);assert.equal(recoveredRun.pending,undefined,'Real terminal proof must settle pending intent');assert.ok(recoveredRun.stopped);result.recovered=true;
  const stillRefused=await fixture.call('fusion_delegate',{action:'revise',brief:'Do more work'});assert.match(stillRefused.content[0].text,/was stopped/);
  await fixture.commands.get('fusion-clean').handler('',fixture.ctx);assert.equal(await(await openWorkspaceRegistry()).inspect(canonical),undefined);result.cleaned=true;

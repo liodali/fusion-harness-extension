@@ -71,7 +71,19 @@ export function delegateMonitor(options: {
 	let inFlight = false;
 	let pending: Record<string, unknown> | undefined;
 	const seen = new Set<string>();
-	const snapshot = (): DelegateActivity => ({ ...state });
+	const snapshot = (): DelegateActivity => {
+		// Native progress is decoded as JSON before delivery to subscribers.
+		// Optional fields must be absent, rather than present as undefined:
+		// one invalid card otherwise terminates the entire event stream.
+		const { requestId, childSessionID, wait, recovery, ...required } = state;
+		return {
+			...required,
+			...(requestId !== undefined ? { requestId } : {}),
+			...(childSessionID !== undefined ? { childSessionID } : {}),
+			...(wait !== undefined ? { wait: { ...wait } } : {}),
+			...(recovery !== undefined ? { recovery } : {}),
+		};
+	};
 	const flush = () => {
 		if (inFlight || !pending) return;
 		const update = pending;

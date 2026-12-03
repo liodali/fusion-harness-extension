@@ -3,7 +3,7 @@ import { createManifestStore, readRunManifest, translateOpenCodeV1, type RunMani
 import { ActiveClock, addActiveTime, type BudgetRole, createRunBudget, describeRunBudget, evaluateRunBudget, readRunBudget, type RunBudget, recordRoleUsage, remainingActiveMs } from "../core/budget.ts";
 import { readRunControlPolicy, type RunControlPolicy } from "../core/run-control.ts";
 import { canonicalWorkspace, openWorkspaceRegistry, type WorkspaceLease } from "../workspace/ownership.ts";
-import { EXECUTOR_SYSTEM_PROMPT, FUSION_SUMMARY_HEADING, MAX_SCOUT_CALLS, buildScoutPrompt, buildSupervisorPrompt } from "../prompts.ts";
+import { EXECUTOR_SYSTEM_PROMPT, MAX_SCOUT_CALLS, buildScoutPrompt, buildSupervisorPrompt, isSummaryHeadingLine } from "../prompts.ts";
 import { MAX_SCOUT_TOOL_CALLS, formatScoutResponse, scoutCapDecision } from "../core/scout.ts";
 import { MAX_REVISIONS } from "../limits.ts";
 import { getOutputPrice, isModelInTier, type FusionModelTier } from "../pricing.ts";
@@ -409,6 +409,25 @@ export default {
 		const scoutGuards = new Map<string, ScoutGuardEntry>();
 		const hasBackgroundScout = () => [...scoutGuards.values()].some((entry) => !!entry.release);
 		let activeScout: { entry: ScoutGuardEntry; childSessionID?: string; requestId?: string } | undefined;
+		// A native completion can be durably queued while the supervisor is
+		// blocked inside fusion_scout. Its transcript cannot drain that inbox
+		// until this tool returns. Retain only the active owned request's exact
+		// proof; terminal events alone still never supply an answer.
+		let queuedScoutProof: { sessionID: string; childSessionID: string; requestId: string; status: "completed" | "error" | "cancelled"; text: string } | undefined;
+		busSinks.add((event) => {
+			if (event.type !== "session.inbox.enqueued" || !activeScout?.requestId) return;
+			const data = event.data;
+			if (typeof data?.sessionID !== "string" || data.sessionID !== activeScout.entry.handle?.owner.supervisorId) return;
+			const item = data.item as { type?: unknown; payload?: Record<string, unknown> } | undefined;
+			if (item?.type !== "synthetic" || !item.payload) return;
+			const metadata = item.payload.metadata as { childID?: unknown } | undefined;
+			if (typeof metadata?.childID !== "string") return;
+			if (activeScout.childSessionID !== undefined && metadata.childID !== activeScout.childSessionID) return;
+			try {
+				const proof = notificationResult([{ ...item.payload, type: "synthetic" }], metadata.childID, activeScout.requestId, SCOUT_AGENT);
+				queuedScoutProof = { sessionID: data.sessionID, childSessionID: metadata.childID, requestId: activeScout.requestId, status: proof.state, text: proof.output };
+			} catch { /* foreign or malformed notifications cannot settle work */ }
+		});
 		let scoutInFlight = false;
 		const SCOUT_TERMINAL_EVENTS = new Set(["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]);
 		function freshScoutCap(): ScoutCap {
@@ -471,6 +490,8 @@ export default {
 			const deadline = Date.now() + scoutSettleDeadline();
 			for (;;) {
 				if (signal.aborted) return { status: "cancelled", text: "" };
+				const queued = queuedScoutProof;
+				if (queued?.sessionID === sessionID && queued.childSessionID === childSessionID && queued.requestId === requestId) return { status: queued.status, text: queued.text };
 				try {
 					const messages = await ctx.session.context({ sessionID });
 					if (signal.aborted) return { status: "cancelled", text: "" };
@@ -576,7 +597,24 @@ export default {
 		// Completion is bound to Fusion turns (the context hook records the agent
 		// whose context was last built) and to observed event ids, so ordinary
 		// agents and redeliveries never nudge or settle the run.
-		const supervisorText = new Map<string, string>();
+		// A live host drains queued synthetic messages (command output,
+		// completion notifications) inside the SAME running turn: each appends
+		// a conversational reply after the protocol's summary, so the turn's
+		// FINAL text part is not necessarily the summary. Every text part is
+		// tracked with the Fusion protocol tool executions between them, and
+		// settlement evaluates the last summary part that no later protocol
+		// work overtook — falling back to the final part when no such summary
+		// exists (observed live: parity run 1 settled only as incomplete
+		// after its nudges, 2026-12-03, with three valid summary parts in the
+		// observer record).
+		type SupervisorTurnText = { parts: string[]; fusionTools: number; fusionToolsAtSummary?: number; summaryPart?: string };
+		const emptyTurnText = (): SupervisorTurnText => ({ parts: [], fusionTools: 0 });
+		const supervisorText = new Map<string, SupervisorTurnText>();
+		const turnText = (sessionID: string): SupervisorTurnText => {
+			let record = supervisorText.get(sessionID);
+			if (!record) { record = emptyTurnText(); supervisorText.set(sessionID, record); }
+			return record;
+		};
 		const turnAgent = new Map<string, string>();
 		const turnVisibility = new Map<string, { agent: string; tools: string[] }>();
 		const processedTurnIds = new Map<string, Set<string>>();
@@ -607,19 +645,28 @@ export default {
 			// with an ordinary agent never nudges or settles the Fusion run.
 			if (turnAgent.get(sessionID) !== "fusion") return;
 			if (event.type === "session.execution.started") {
-				// The final assistant response is what the summary policy evaluates.
-				supervisorText.set(sessionID, "");
+				// The turn's concluding response is what the summary policy evaluates.
+				supervisorText.set(sessionID, emptyTurnText());
 				return;
 			}
 			if (event.type === "session.text.ended" && typeof data?.text === "string") {
-				supervisorText.set(sessionID, data.text.slice(-20000));
+				const record = turnText(sessionID);
+				const text = data.text.slice(-20000);
+				record.parts.push(text);
+				if (isSummaryHeadingLine(text)) { record.summaryPart = text; record.fusionToolsAtSummary = record.fusionTools; }
 				return;
 			}
 			const terminal = event.type === "session.execution.succeeded" ? "completed" : event.type === "session.execution.interrupted" ? "aborted" : event.type === "session.execution.failed" ? "error" : undefined;
 			if (!terminal) return;
 			if (!seenTerminalId(sessionID, event.id)) return;
-			const lastPart = supervisorText.get(sessionID) ?? "";
+			const record = supervisorText.get(sessionID);
 			supervisorText.delete(sessionID);
+			const lastPart = record?.parts.at(-1) ?? "";
+			// The turn's concluding protocol response: its latest summary part
+			// when no Fusion protocol tool ran after that part (parts after it
+			// are replies to synthetic messages the host drained mid-turn), else
+			// the turn's final part.
+			const concludingSummary = record !== undefined && record.summaryPart !== undefined && record.fusionTools === record.fusionToolsAtSummary ? record.summaryPart : undefined;
 			const status = run.runtime.status(run.handle);
 			// A backgrounded executor, an in-flight reconciliation, or a running
 			// scout means the turn is not really settled — for ANY terminal,
@@ -640,12 +687,12 @@ export default {
 			// settlements so a late interrupt can never interleave with an
 			// in-flight nudge delivery or state write.
 			const previous = settlementChains.get(sessionID) ?? Promise.resolve();
-			const chained = previous.then(() => settleTurn(sessionID, run, { lastPart, terminal, workUnresolved })).catch(() => { /* settlement failures are reported where they happen */ });
+			const chained = previous.then(() => settleTurn(sessionID, run, { lastPart, concludingSummary, terminal, workUnresolved })).catch(() => { /* settlement failures are reported where they happen */ });
 			settlementChains.set(sessionID, chained);
 		};
 		busSinks.add(onTurnBusEvent);
 		/** Settle one completed Fusion turn: nudge, hold, or finish the run. */
-		async function settleTurn(sessionID: string, run: Run, turn: { lastPart: string; terminal: "completed" | "aborted" | "error"; workUnresolved: boolean }): Promise<void> {
+		async function settleTurn(sessionID: string, run: Run, turn: { lastPart: string; concludingSummary?: string; terminal: "completed" | "aborted" | "error"; workUnresolved: boolean }): Promise<void> {
 			// Revalidate after every await: a reset, an interrupt, or an agent
 			// switch while settlement is in flight must not deliver a stale nudge
 			// or mutate a run this instance no longer owns.
@@ -727,8 +774,12 @@ export default {
 				}
 				return;
 			}
-			// Nudges are only consumed when they can actually be delivered.
-			const nudge = canDeliver ? run.controller.continuation({ lastAssistantText: turn.lastPart, outcome: "completed", canContinue: !turn.workUnresolved }) : undefined;
+			// Nudges are only consumed when they can actually be delivered. The
+			// continuation policy evaluates the turn's concluding protocol
+			// response, not its raw final part: a concluding summary part means
+			// the protocol finished even when synthetic replies followed it.
+			const settlementText = turn.concludingSummary ?? turn.lastPart;
+			const nudge = canDeliver ? run.controller.continuation({ lastAssistantText: settlementText, outcome: "completed", canContinue: !turn.workUnresolved }) : undefined;
 			if (nudge) {
 				const id = `msg_fusion_nudge_${randomUUID().replaceAll("-", "")}`;
 				// Retain the retryable delivery state and persist the nudge budget
@@ -751,7 +802,7 @@ export default {
 				return;
 			}
 			if (stale()) return;
-			const protocolComplete = run.controller.state.executed && turn.lastPart.includes(FUSION_SUMMARY_HEADING);
+			const protocolComplete = run.controller.state.executed && isSummaryHeadingLine(settlementText);
 			if (!protocolComplete) {
 				// The nudge budget ran out (or delivery is unsupported) on an
 				// unfinished protocol: report the run incomplete instead of marking
@@ -789,8 +840,18 @@ export default {
 			}
 			return activeScout?.entry;
 		}
+		// Fusion protocol tools run inside the supervisor's turn: a summary part
+		// overtaken by a later delegation, reconciliation, scout, stop, or reset
+		// is not the turn's conclusion, so settlement counts these calls per
+		// turn. Read-only observability tools (status, stats, resume, configure)
+		// never reopen protocol work.
+		const FUSION_PROTOCOL_TOOLS = new Set(["fusion_delegate", "fusion_reconcile", "fusion_scout", "fusion_stop", "fusion_reset"]);
 		await ctx.tool.hook("execute.before", (event) => {
 			if (event.agent === "fusion" && event.tool === "subagent") throw new Error("Use fusion_delegate to start Fusion executor work.");
+			if (typeof event.sessionID === "string") {
+				const record = supervisorText.get(event.sessionID);
+				if (record && FUSION_PROTOCOL_TOOLS.has(event.tool)) record.fusionTools += 1;
+			}
 			if (event.agent !== SCOUT_AGENT) return;
 			const guard = resolveScoutGuard(event);
 			if (!guard) return;
@@ -2666,6 +2727,7 @@ export default {
 						run.setContext(handle, context);
 						cap = run.runtime.scoutCap(handle, MAX_SCOUT_TOOL_CALLS);
 						requestId = `Fusion scout ${randomUUID()}`;
+						queuedScoutProof = undefined;
 						activeScout = {
 							entry: { cap, handle, terminate: () => { void run.runtime.abort(handle!).catch(() => {}); } },
 							requestId,
@@ -2823,6 +2885,7 @@ export default {
 					} finally {
 						context.signal.removeEventListener("abort", onAbort);
 						activeScout = undefined;
+						queuedScoutProof = undefined;
 					}
 					// Disposition. A backgrounded scout keeps running after this call
 					// returns, so its guard stays armed — and its handle stays released-

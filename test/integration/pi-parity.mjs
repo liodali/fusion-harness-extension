@@ -61,6 +61,7 @@ const project = join(root, "project");
 const agentDir = join(root, "agent");
 await mkdir(project, { recursive: true });
 await mkdir(agentDir, { recursive: true });
+let shutdown;
 
 try {
 	// ---- Boot: isolated project, ownership registry, and Pi agent dir. The
@@ -158,6 +159,7 @@ try {
 			setWidget: () => {},
 		},
 	};
+	shutdown = async () => { await hooks.get("session_shutdown")?.({}, ctx); };
 	const delegate = async (phase, action, brief, signal, onUpdate) => {
 		const callId = `call_${phase}_${action}`;
 		return await tools.get("fusion_delegate").execute(callId, { action, brief }, signal, onUpdate, ctx);
@@ -348,5 +350,6 @@ try {
 	console.log(JSON.stringify(result, null, 2));
 	process.exitCode = 1;
 } finally {
-	await rm(root, { recursive: true, force: true });
+	try { await shutdown?.(); }
+	finally { await rm(root, { recursive: true, force: true }); }
 }
