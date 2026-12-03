@@ -1,15 +1,266 @@
 # Pi SDK 1.6.0 / OpenCode plugin SDK alignment (2.3.2 → 2.4.1)
 
-Status: model-free acceptance complete (2026-11-22); live model-call
-acceptance remains the standing gate (the OpenCode 2.3 serve-mode hang, plan
-C6 — the supported-host declaration is unchanged by this batch).
+Status: **complete for v0.1.5** (2026-12-03, evening). The installed-package
+parity gate passed on the pinned OpenCode **2.4.1** host and on the
+operator's installed **2.4.2** CLI, and Pi parity passed on 1.6.0; the
+supported-host declaration is final: **OpenCode v2.2.3 – v2.2.5 and
+v2.4.1 – v2.4.2** (2.3.x stays model-free accepted only). The historical 2.3
+serve-mode failure remains recorded in plan C6; the full evidence trail is
+below.
 
 Six items, each with its verification:
+
+## v0.1.5 release gate — 2026-12-03
+
+Status: **not ready to publish as a verified compatibility release**. Package
+version remains 0.1.4; no tag or support-range expansion was made.
+
+- Tested source commit: `7775b4e6cf9c6e14f55784eed2fb121239147132`.
+- Full suite: **651 pass / 0 fail**, typecheck, Pi registration and the CI
+  syntax targets passed. These checks preceded the workflow-fixture repairs
+  described below; the repaired fixture's syntax was checked separately.
+- Pinned OpenCode **2.4.1**, installed in a temporary directory (the user's
+  installed CLI is 2.4.2). Native surfaces, tool visibility, smoke, restart,
+  delegate display, stop, background scouts, clean install and dedicated
+  package load all passed. Fresh Pi consumers passed on both npm and Bun.
+- Exact dedicated artifact: `fusion-opencode-0.1.4.tgz`, SHA256
+  `e49d232d1fe6306672d0cac1713167767fab827154fd9e10235638497a355d93`.
+  The tarball used the source commit above and was packed into a temporary
+  directory; it is a verification artifact, not a new release.
+- Pi live parity failed at its first scout with `401 api_key_expired`.
+  Evidence: `artifacts/pi-parity-2026-12-03T060250-831Z.json`.
+  Renew the existing OpenCode Go key in the Pi credential configuration
+  before retrying. No credentials were changed by the acceptance run.
+- OpenCode live workflow passed all agent/mode/tool prerequisites, entered
+  the real supervisor context, and observed background delegation plus
+  usage events, but timed out without the required three completed actions.
+  A reconciliation attempt reported no matching completion notification.
+  This does not establish a successful supervisor workflow or C6 acceptance.
+  Evidence: `artifacts/opencode-workflow-2026-12-03T061917-377Z.json`.
+- The run exposed stale fixture assumptions: `/fusion-run` returns a
+  presentation string rather than publishing a synthetic start report;
+  background submissions must be counted separately from completed actions,
+  which may arrive through `fusion_reconcile`. The fixture now observes the
+  actual supervisor context, preserves failure evidence, records native
+  execution failures promptly, and sets a three-minute / $0.25 observed-cost
+  run budget. These fixture repairs have **not** passed a new live run yet;
+  observed-cost limits are not a guarantee of total provider billing.
+
+Next at the pause (superseded by the resumed evidence below): restore the Pi credential, rerun the corrected OpenCode workflow and
+diagnose any retained reconciliation failure, then run the remaining C6
+scout/parity cases and Pi live acceptance. Keep fixture-driven worker evidence
+separate from native model-driven supervisor acceptance. Only after the gates
+pass should version 0.1.5, release notes, tags and supported-host declarations
+be prepared.
+
+### Resumed acceptance — 2026-12-03
+
+- Pi no longer depends on the expired Go key for this acceptance run: the
+  operator selected `zai/glm-5.3-flash`. Real-worker parity passed on Pi
+  1.6.0 (`artifacts/pi-parity-2026-12-03T152050-498Z.json`), including the
+  full three-action protocol, observed-tool abort, same-run recovery and a
+  fresh run. The fixture now invokes session shutdown before deleting its
+  temporary project.
+- Real Durable stop/restart/reconciliation passed with ZAI at supported
+  thinking `low`: `artifacts/pi-durable-stop-live-2026-12-03T152138-772Z.json`.
+  The fixture previously injected unsupported `off`; it now uses the model's
+  live support list. Pending intent cleared, the stopped-work guard survived
+  restart, cleanup released ownership, and no delayed write occurred.
+- The real Pi RPC host dispatched `/fusion-stop` during a model-driven
+  delegation (`openai/gpt-6.2-sol` supervisor, ZAI executor). Stop persistence,
+  settlement and no-late-write checks passed:
+  `artifacts/pi-stop-command-live-2026-12-03T152327-581Z.json`. This verifies
+  native command dispatch, not the interactive TUI's keyboard handling. The
+  fixture's diagnostic text decoder was also corrected to inspect text
+  content rather than JSON-escaped strings.
+- OpenCode 2.4.1 live workflow passed execute → revise → final-fix on the
+  same child, exact final file contents and reset:
+  `artifacts/opencode-workflow-2026-12-03T152126-001Z.json`.
+- Live scout acceptance exposed a runtime deadlock: the completed child's
+  exact notification was queued in the busy supervisor's inbox, but Fusion
+  only polled the transcript, which could not drain that inbox until the
+  scout tool returned. Fusion now accepts the native `session.inbox.enqueued`
+  proof for the active owned scout, validating parent, child, request,
+  agent, terminal state and envelope. It retains only one process-local proof
+  and preserves transcript fallback; there is no replacement submission or
+  new reattachment guarantee. Case A then passed promptly, followed by B/C/D:
+  `artifacts/opencode-scout-2026-12-03T153140-932Z.json` (B/C/D; A has its own
+  preceding artifact).
+- **658 tests passed**, typecheck and modified-fixture syntax passed. The
+  rebuilt dedicated tarball passed package-load, native stop and background
+  scout checks; its SHA256 is
+  `e20b85da0b5440d9317324dcd3ab2b879bbbbb408b4bfdae091979050630f660`.
+- Installed-package parity is still being verified. Its old idle detector
+  ignored tool progress, interrupted a progressing review/final-fix sequence,
+  then attempted a replacement run that Fusion correctly refused. The
+  fixture now tracks progress and never automatically replaces the run.
+  Its accounting assertions require coverage counts and explicitly incomplete
+  totals when background proof supplies no usage; missing readings never
+  become invented zeroes. The happy-path fixture keeps a three-minute time
+  limit; the optional `FUSION_OPENCODE_ACCEPTANCE_COST_LIMIT` deliberately
+  exercises fail-closed admission when accounting is incomplete, rather than
+  being waived to force the protocol through.
+
+Remaining release gate: finish installed-package parity and final package
+checks, then prepare 0.1.5 and record the precise tested host versions. The
+version and declared support range remain unchanged while that check is open.
+
+### Paused again — final finding, 2026-12-03
+
+The installed-package parity fixture now reports observation-stream failures
+instead of silently waiting for missing terminal events. Its low-thinking run
+failed with:
+
+```text
+SchemaError(Expected JSON value
+  at ["data"]["metadata"]["fusion"]
+Expected a string matching template literal parts
+  at ["type"])
+```
+
+Evidence: `artifacts/opencode-parity-2026-12-03T154724-885Z.json` and its
+`observer.streamError`. This is a concrete blocker; the apparent stalls must
+not be attributed solely to model latency or an upstream serve-mode hang.
+Next investigate Fusion's delegate progress metadata for non-JSON values
+(especially optional properties emitted as `undefined`) and validate it
+through the real SDK event schema. Add a regression for stream survival,
+then rerun installed-package parity before expanding support or preparing
+0.1.5. The fixture also corrected the supervisor variant placement to
+`model.variant` and successfully validated `glm-5.3-flash#low` before the run.
+
+The runtime queued-scout-proof fix and seven identity regressions are in the
+working tree; full suite 658/658 and the passing live evidence above remain
+recorded. Fixture and documentation changes are uncommitted. No version bump,
+release tag, push, or publication was performed. Work stopped at the operator's
+request; no further model tests were started.
+
+### Progress metadata root cause fixed
+
+The rejection was reproduced directly with Pi-independent OpenCode 2.4.1
+schemas. `delegateMonitor` kept optional fields such as `wait` and `recovery`
+as own properties with value `undefined` after closing a wait or finishing
+a delegation. Its shallow snapshot sent those values inside `metadata.fusion`.
+The SDK validates the in-memory event as JSON before transport serialization;
+`undefined` is not JSON, so the subscriber terminated even though tool hooks
+and worker operations continued. The extra template-literal error was a
+secondary event-union decoding error, not a requirement for `fusion` to be a
+string.
+
+Snapshots now omit unset optional fields and copy the active wait value. A
+regression decodes every lifecycle transition with the real
+`SessionEvent.Tool.Progress` schema, without a JSON round-trip that would hide
+the bug. **659 tests passed**, typecheck and native delegate-display passed.
+The rebuilt candidate SHA256 is
+`ea6ea97cb49ba515cdacff97d9648b637af06aa7a37bcc1d277580965cc844b8`.
+Live parity confirmed the event stream stayed open (`streamEnded: false`,
+`streamError: null`); the fixture then needed to accept the expected
+background-pending state while awaiting exact reconciliation. The final
+recheck completed execute, revise and final-fix with the stream healthy, but
+run 1 was marked incomplete after two settlement nudges. Evidence:
+`artifacts/opencode-parity-2026-12-03T181903-942Z.json`. Its observer contains
+Fusion summary texts, so next inspect their supervising-session ownership,
+turn boundaries and the settlement matcher rather than assuming no summary
+was generated. Version and support declarations are still unchanged.
+
+Paused at the operator's request. Next session:
+1. Fix and regress the remaining supervisor-settlement mismatch in the
+   installed-package parity case; preserve bounded nudges and ownership.
+2. Rerun both parity runs, including accounting, recovery and persistent-mode
+   checks, then the final model-free package checks on the release artifact.
+3. Update acceptance records and the precise tested support declaration;
+   prepare 0.1.5, complete required CI checks, then tag/publish.
+
+All changes remain uncommitted. No version bump or release was performed.
+
+### Supervisor settlement fixed and the v0.1.5 gates cleared (2026-12-03, evening)
+
+The settlement mismatch was reproduced from the 181903 observer record
+without a new model run: the supervisor session contained three valid
+`## Fusion summary` texts inside the run window, but every one was followed
+by further text parts. A live host drains queued synthetic messages —
+command output, completion notifications — **inside the same running turn**;
+each drains as a new user message the still-running supervisor answers, so
+the turn's FINAL text part was a conversational reply ("Run settled and
+complete; no action owed…"), not the summary. Settlement evaluated only that
+final part, burned both nudges on turns that each re-delivered a summary and
+then answered more probes, and marked the run incomplete.
+
+The matcher now tracks every text part of the turn together with the Fusion
+protocol tool executions (`fusion_delegate`, `fusion_reconcile`,
+`fusion_scout`, `fusion_stop`, `fusion_reset`) between them, and evaluates
+the turn's **concluding summary**: the latest part whose heading opens its
+own line — quoted mid-sentence mentions never qualify — that no later
+protocol work overtook. Read-only observability calls never reopen a
+protocol. `needsContinuation` and the completion check share that rule, so
+the Pi side inherits the same line-anchored semantics. Regressions cover a
+summary followed by in-turn synthetic replies (settles, no nudge), a summary
+overtaken by a later reconciliation (nudges), the quoted-heading rejection,
+and the schema-validated lifecycle snapshots; **661 tests pass**, typecheck
+clean. The parity fixture's review/audit windows were keyed to delegation
+submissions (a backgrounded delegation settles at its reconciliation, but
+recovery guidance has the supervisor inspect the workspace first — the
+verification reads land between submission and reconciliation; the recorded
+181903 timeline evaluates both windows true under the fixed boundaries).
+
+Release artifact (built exactly as CI packs it): `fusion-opencode-0.1.5.tgz`
+SHA256 `8e90f4ba0c449fd6b975b6c7474e70d4df8b4d8f2f5feaca7471bb39146be442`,
+`fusion-harness-extension-0.1.5.tgz` SHA256
+`52b055875244571cafb0698c2a9b2c47d624630eee521834492a8e33cc3e433f`,
+`SHA256SUMS` in `dist/`.
+
+Live gates on that exact artifact, `opencode-go/glm-5.3-flash#low`
+supervisor and executor:
+
+- **OpenCode 2.4.1 (pinned host, installed-package parity): PASSED** —
+  `artifacts/opencode-parity-2026-12-03T184413-261Z.json`. Run 1 settled at
+  its first turn end (`runActive: false`, no nudges), executed the full
+  scout → execute → revise → final-fix protocol on one child with
+  supervisor review and audit reads in both fixed windows, exact `gamma\n`
+  content, usage accounting honest (`available: true`, 1 reported / 3 missing
+  turns, `complete: false`), cross-session recovery presentation, refused
+  reattachment, clean release, persistent mode, run 2 (`delta\n`, review,
+  summary, stats honestly unavailable with a reason), mode off and clean.
+  This is the standing C6 installed-package gate.
+- **Pi parity (`zai/glm-5.3-flash`): PASSED** —
+  `artifacts/pi-parity-2026-12-03T184137-920Z.json`. Both directions of the
+  new settlement rule validated on real session hooks: a summary-free
+  settle produces the continuation nudge (control), a summary-bearing settle
+  does not; full three-action protocol, real per-delegation usage,
+  observed-tool abort with an honest failure report, same-run recovery, and
+  a fresh run after cleanup.
+- **OpenCode 2.4.2 (the operator's installed CLI): attempt 1 failed on
+  content accuracy, not on the plugin** —
+  `artifacts/opencode-parity-2026-12-03T184333-512Z.json`. The protocol,
+  settlement, windows, accounting and recovery all behaved correctly, but
+  the executor answered the byte-exact "overwrite with exactly those 6
+  bytes" brief with an `edit` whose `oldString` omitted the trailing
+  newline (`seed` in `seed\n`), leaving a stale second newline at every
+  stage (`gamma\n\n`), and both executor and supervisor verification reads
+  — which plainly showed `lines 1-2` with a blank second line — accepted
+  it. A sampling-level miss at flash tier, recorded as evidence; the leg was
+  rerun unchanged and **PASSED** —
+  `artifacts/opencode-parity-2026-12-03T184737-398Z.json`: full protocol with
+  exact `gamma\n` / `delta\n` content, settlement at the first turn end with
+  zero nudges, review and audit in both fixed windows, honest accounting,
+  cross-session recovery, persistent mode, and clean release on host 2.4.2
+  against the same artifact SHA.
+- Model-free battery on the 2.4.2 host against the artifact: native
+  surface, tool visibility, smoke (the doctor now reports `host 2.4.2 …
+  supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2`, no version warning),
+  restart, package-load, delegate-display, stop-native, scout-background,
+  clean install (`clean-install-2026-12-03T184011-862Z.json`) and consumer
+  install (`consumer-install-2026-12-03T184026-530Z.json`) all green.
+
+Support declaration widened accordingly: **OpenCode v2.2.3 – v2.2.5 and
+v2.4.1 – v2.4.2**. 2.3.x stays outside — model-free accepted only, its
+serve-mode parent-completion gap never live-cleared — so the doctor still
+warns there with the re-pin requirement. README, install guide and doctor
+tests updated to 0.1.5.
 
 ## 1. OpenCode plugin SDK (2.3.2 → 2.4.1)
 
 - The dev pin moved `@opencode/plugin` 2.3.0 → 2.3.2 → **2.4.1** (matching
-  the local `opencode v2.4.1` binary; no 2.4.2 exists). The 2.3.2
+  the local binary at the time of the November 25 alignment). The 2.3.2
   declaration diff is two files, both non-consumed (`generate` loses
   `video`; `SessionIdleBackground` gains a `codemode` kind); the 2.4.1 diff
   on every surface Fusion consumes is additive (automation domain, TUI

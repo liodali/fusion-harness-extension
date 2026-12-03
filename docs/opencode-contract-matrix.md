@@ -175,3 +175,57 @@ Fusion consumes is **additive** except one behavioral break:
    stop bug and the 2.4.x registry flakes previously merged past red legs
    precisely because nothing gated on them. Changing the native matrix job
    names requires updating the ruleset's pinned contexts in step.
+
+## Live queued scout completion (2026-12-03, OpenCode 2.4.1)
+
+The model-driven scout case exposed a distinction the model-free fixture did
+not exercise: `session.inbox.enqueued` carries the completed child's native
+synthetic payload while its supervisor is blocked inside `fusion_scout`.
+That payload is not yet in `ctx.session.context`; draining the parent's inbox
+requires the active tool to return. Polling only the transcript therefore
+waited through the five-minute deadline despite a completed scout child.
+
+Fusion now retains the active owned scout's exact queued notification from
+this event. The official SDK event shape is `data.{sessionID,inboxID,item}`
+with `item.{type,payload,delivery}` (`@opencode/schema/session-event`). The
+same row-12 matcher checks source, child, request description, scout agent,
+terminal state and text envelope, with the parent checked against the worker
+owner. A bare terminal event, foreign parent/child/request or malformed
+payload cannot supply an answer. One process-local proof is retained, cleared
+at the request boundary; transcript matching remains the fallback. No new
+active-turn reattachment, post-restart delivery or usage guarantee is implied.
+
+Live scout cases A–D passed after the fix, and the rebuilt package passed
+native-stop and background-scout fixtures. Regression cases cover queued proof
+with an empty transcript and each identity/shape rejection. Full suite:
+658 pass / 0 fail. The release acceptance record is maintained in
+`docs/pi-1.6-sdk-alignment.md`; support declarations still depend on that gate.
+
+## Supervisor settlement and mid-turn synthetic draining (2026-12-03, OpenCode 2.4.1/2.4.2)
+
+The installed-package parity run exposed a host behavior the model-free
+fixtures could not: a live host drains queued synthetic messages — command
+output, completion notifications — **inside the same running supervisor
+turn**. Each drained message becomes a new user message the still-running
+turn answers, so the turn's final `session.text.ended` part is a
+conversational reply, not the protocol's `## Fusion summary`, even when a
+valid summary part exists earlier in the same turn. Settlement that
+evaluated only the final part nudged twice against runs that had already
+delivered their summary and then marked them incomplete.
+
+Settlement now tracks every text part of the turn together with the Fusion
+protocol tool executions between them (`fusion_delegate`, `fusion_reconcile`,
+`fusion_scout`, `fusion_stop`, `fusion_reset`; read-only observability tools
+never count) and evaluates the **concluding summary**: the latest part whose
+heading opens its own line — a heading merely quoted mid-sentence never
+qualifies, on either harness (`isSummaryHeadingLine` in `src/prompts.ts`) —
+that no later protocol work overtook. The continuation nudge and the
+completion check share that rule. Interrupted, failed and unresolved-work
+terminals keep their existing semantics: no nudge, run stays active.
+
+Verified three ways: regressions for the summary-then-synthetic-replies
+turn (settles without a nudge), the summary-overtaken-by-reconciliation
+turn (nudges), and the quoted-heading rejection; the pinned 2.4.1
+installed-package parity settled run 1 at its first turn end with zero
+nudges and exact content; Pi parity validated both directions of the rule
+on real `agent_before_settled` hooks. Full suite: 661 pass / 0 fail.

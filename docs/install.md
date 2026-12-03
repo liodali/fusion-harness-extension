@@ -77,10 +77,10 @@ the host; the ownership registry is shared across harnesses (below).
 
 ## Installing for OpenCode
 
-### Native Git install (Fusion 0.1.1+, OpenCode v2.2.5)
+### Native Git install (Fusion 0.1.5+, live-accepted OpenCode hosts)
 
 ```sh
-opencode plugin add 'github:liodali/fusion-harness-extension#v0.1.4'
+opencode plugin add 'github:liodali/fusion-harness-extension#v0.1.5'
 ```
 
 This installs into OpenCode's global plugin configuration. Restart OpenCode
@@ -88,7 +88,7 @@ in your workspace, then use `/fusion-config` and `/fusion-run <task>`.
 All three agents are registered automatically; no wrapper or Markdown copy
 is needed. Remove any previous Fusion wrapper before enabling the package.
 The referenced release tag must exist on GitHub. To use the development
-branch after these changes are pushed, replace `#v0.1.4` with `#main`.
+branch after these changes are pushed, replace `#v0.1.5` with `#main`.
 
 The Git package preserves its Pi default export and supplies OpenCode through
 `exports["./server"]`, which OpenCode v2.2.5 prefers over `exports["."]`.
@@ -153,7 +153,8 @@ it through the native `plugins` entry, an empty-agent project, and a full
 model-free run lifecycle are covered by `bun run test:opencode-package-load`.
 
 The development version additionally provides `/fusion-stop` and an executor
-activity card for OpenCode 2.2.5. They ship in the v0.1.4 release.
+activity card for OpenCode 2.2.5+. They ship in the v0.1.4 release and are
+live-accepted on the supported hosts in v0.1.5.
 
 ### Downloading a GitHub Actions package
 
@@ -171,18 +172,21 @@ published npm packages; it does not accept the downloaded tarball directly.
 The artifact path configures the installed local `node_modules` directory
 through `opencode.json` instead.
 
-**Supported versions: OpenCode v2.2.3 – v2.2.5.** The plugin API is
-hand-mirrored in `src/opencode/index.ts` — there is no `@opencode-ai`
-dependency — so an OpenCode release outside this range must be re-pinned and
+**Supported versions: OpenCode v2.2.3 – v2.2.5 and v2.4.1 – v2.4.2.** The plugin
+API is hand-mirrored in `src/opencode/index.ts` — there is no `@opencode-ai`
+dependency — so an OpenCode release outside these legs must be re-pinned and
 its surfaces reverified (plugin tools/commands, `session.execution.*` and
 `session.text.ended` events, `session.prompt`, catalog shape) before it can
-be declared supported. The 2.4 model-free acceptance absorbed the one
-breaking delta Fusion depends on — the subagent completion notification's
-text envelope moved from `<subagent …>` to
+be declared supported. The 2.4.1 leg (the pinned host matching the SDK
+declaration) and the 2.4.2 leg (the operator's installed CLI) passed the
+live installed-package parity gate; the 2.4 model-free acceptance absorbed
+the one breaking delta Fusion depends on — the subagent completion
+notification's text envelope moved from `<subagent …>` to
 `<background-result kind="subagent" …>` while the message metadata stayed
-identical; the matcher accepts both spellings. The declared range stays
-narrow until the live acceptance gate passes. The R3 wait events
-(`permission.asked`/`replied`,
+identical; the matcher accepts both spellings. 2.3.x hosts remain
+model-free accepted only: their serve-mode parent-completion gap was never
+live-cleared, so the doctor warns on them with the re-pin requirement. The
+R3 wait events (`permission.asked`/`replied`,
 `form.created`/`replied`/`cancelled`, `session.status`/`session.idle`) were
 pinned live on v2.3.0 and are read defensively (the older
 `permission.updated` name and `permissionID` identities are accepted; an
@@ -396,10 +400,10 @@ recommended fix.
   never applied by the diagnostic itself.
 - Versions: the loaded Fusion package identity (from the installed manifest)
   and the host version. On OpenCode the doctor names Fusion's supported
-  range (v2.2.3 – v2.2.5) and warns — with the re-pin requirement — when the
-  running host is outside it. On Pi the host version is the loaded
-  `@earendil-works/pi-coding-agent` package; when it cannot be observed, the
-  report says so instead of guessing.
+  range (v2.2.3 – v2.2.5, v2.4.1 – v2.4.2) and warns — with the re-pin
+  requirement — when the running host is outside it. On Pi the host version
+  is the loaded `@earendil-works/pi-coding-agent` package; when it cannot be
+  observed, the report says so instead of guessing.
 - Models: each configured role model is validated against the live catalog
   with the same resolver `/fusion-config` uses. Credential *configuration* is
   reported only by the explicit probe (below), never in the default report.

@@ -2131,18 +2131,20 @@ export default {
 		// explicit action and states honestly that this host exposes no local
 		// credential validation to the plugin.
 		const FUSION_COMMAND_NAMES = ["fusion-run", "fusion-mode", "fusion-config", "fusion-budget", "fusion-status", "fusion-stats", "fusion-resume", "fusion-clean", "fusion-stop", "fusion-doctor"];
-		const SUPPORTED_HOST_RANGE = "v2.2.3 – v2.2.5";
+		const SUPPORTED_HOST_RANGE = "v2.2.3 – v2.2.5, v2.4.1 – v2.4.2";
 		function hostSupportsOpenCode(version: string | undefined): boolean | undefined {
 			if (version === undefined) return undefined;
 			const parsed = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version);
 			if (!parsed) return undefined;
 			const [major, minor, patch] = [Number(parsed[1]), Number(parsed[2]), Number(parsed[3])];
-			// Narrow declaration by design: the 2.4 notification-envelope fix is
-			// model-free accepted (docs/opencode-contract-matrix.md, 2.4 delta),
-			// but the documented acceptance gate requires live acceptance before
-			// the supported range widens. Until that evidence is recorded, hosts
-			// outside v2.2.3 – v2.2.5 warn with the re-pin requirement.
-			return major === 2 && minor === 2 && patch >= 3 && patch <= 5;
+			// The 2.4.1 leg is the live-accepted notification-envelope host
+			// (installed-package parity, docs/pi-1.6-sdk-alignment.md); 2.4.2 is
+			// the same surface verified live on the operator's installed CLI.
+			// 2.3.x stays outside the declaration: model-free accepted only —
+			// its serve-mode parent-completion gap was never live-cleared — so
+			// hosts outside the declared legs still warn with the re-pin
+			// requirement.
+			return (major === 2 && minor === 2 && patch >= 3 && patch <= 5) || (major === 2 && minor === 4 && patch >= 1 && patch <= 2);
 		}
 		async function doctorFacts(sessionID: string): Promise<DoctorFacts> {
 			const identity = await loadedPackageIdentity(import.meta.url);

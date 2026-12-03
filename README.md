@@ -40,17 +40,18 @@ flowchart LR
 
 ### OpenCode quick start
 
-For Fusion **0.1.1+**, use OpenCode **2.2.5** and Bun for native Git installation:
+For Fusion **0.1.5+**, use a live-accepted OpenCode host — **2.2.3–2.2.5** or
+**2.4.1–2.4.2** — and Bun for native Git installation:
 
 ```sh
-opencode plugin add 'github:liodali/fusion-harness-extension#v0.1.4'
+opencode plugin add 'github:liodali/fusion-harness-extension#v0.1.5'
 ```
 
 Restart OpenCode, then use `/fusion-config` and `/fusion-run <task>`. The
 plugin registers all three agents automatically. The version tag must exist
 on GitHub; older tags lack the OpenCode server export.
 
-Alternatively, download a package artifact (OpenCode **2.2.3–2.2.5**):
+Alternatively, download a package artifact (OpenCode **2.2.3–2.2.5, 2.4.1–2.4.2**):
 
 1. Open this repository's **Actions → Package OpenCode plugin** workflow.
 2. Select **Run workflow**, or open a successful run for a `v*` tag or relevant pull request.
@@ -64,7 +65,7 @@ replacing the tarball path with your download:
 
 ```sh
 cd /path/to/your/project
-bun add /path/to/fusion-opencode-0.1.4.tgz
+bun add /path/to/fusion-opencode-0.1.5.tgz
 ```
 
 Then add the plugin to your project's `opencode.json(c)`. **Append to the
@@ -115,15 +116,16 @@ capabilities, ownership storage, and recovery conflicts — run
 `/fusion-doctor`; it is local and read-only, and `/fusion-doctor auth`
 reports credential configuration without ever making a billed request.
 
-The current development version also shows a compact executor activity card
-in OpenCode 2.2.5. Click **Stop executor**, run `/fusion-stop`, or ask the
+Fusion also shows a compact executor activity card
+in OpenCode 2.2.5+. Click **Stop executor**, run `/fusion-stop`, or ask the
 supervisor to stop it. The feedback shows the last observed activity; a stop
 request is not proof that the executor has finished. Check `/fusion-status`
 and `/fusion-resume`, inspect partial edits, and reconcile retained work
 before cleanup. On Pi, asking the supervisor to stop calls `fusion_stop`,
 which aborts the live executor conversation (durable or session backend),
 refuses further executor and scout work for the run, and returns the same
-style of deterministic recap. These controls ship in the v0.1.4 release.
+style of deterministic recap. These controls ship in the v0.1.4 release; the activity card and stop
+surfaces are live-accepted on the hosts above in v0.1.5.
 
 The dedicated package has no dependencies (no Pi SDKs, no plugin SDK). The
 workflow uploads a package artifact; it does not publish to npm or create a
