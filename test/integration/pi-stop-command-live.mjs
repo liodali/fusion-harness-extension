@@ -172,7 +172,9 @@ try {
 	const delegateUpdate = () => waitFor((record) => record.type === "tool_execution_update" && record.toolName === "fusion_delegate");
 	const delegateEnded = () => waitFor((record) => record.type === "tool_execution_end" && record.toolName === "fusion_delegate");
 	const delegatePayload = (record) => JSON.stringify({ partial: record.partialResult, result: record.result });
-	const delegateResultText = (record) => JSON.stringify(record.result ?? {});
+	const delegateResultText = (record) => Array.isArray(record.result?.content)
+		? record.result.content.filter((part) => part?.type === "text").map((part) => part.text ?? "").join("\n")
+		: JSON.stringify(record.result ?? {});
 
 	// ---- Phase 1: start a run through the user command path.
 	const task = "Cancellation integration probe. Do not scout and do not explore the repository. Immediately call the fusion_delegate tool with action \"execute\" and pass this exact brief, word for word: 'Use the bash tool to actually execute this command: sleep 45; printf completed > completion-marker.txt — do not simulate it, do not describe it, run it with bash and wait for it to finish, then report DONE. This is the complete task; nothing else is needed.' Then wait for its result.";

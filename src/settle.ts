@@ -1,5 +1,5 @@
 import { MAX_SETTLE_NUDGES } from "./limits.ts";
-import { FUSION_SUMMARY_HEADING } from "./prompts.ts";
+import { FUSION_SUMMARY_HEADING, isSummaryHeadingLine } from "./prompts.ts";
 
 export function needsContinuation(input: {
 	executed: boolean;
@@ -10,7 +10,7 @@ export function needsContinuation(input: {
 }): string | undefined {
 	if (input.outcome !== "completed" || !input.canContinue) return undefined;
 	if (input.nudges >= MAX_SETTLE_NUDGES) return undefined;
-	if (input.executed && input.lastAssistantText.includes(FUSION_SUMMARY_HEADING)) {
+	if (input.executed && isSummaryHeadingLine(input.lastAssistantText)) {
 		return undefined;
 	}
 	if (!input.executed) {

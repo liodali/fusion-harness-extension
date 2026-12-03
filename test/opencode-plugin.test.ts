@@ -101,6 +101,84 @@ describe("OpenCode Fusion plugin", () => {
 		expect(nudges).toHaveLength(2);
 	});
 
+	test("a summary followed by in-turn synthetic replies settles the run; protocol work after the summary does not", async () => {
+		const tools = new Map<string, Tool>();
+		const storage = memoryStorage();
+		const nudges: (string | undefined)[] = [];
+		const busQueue: { type: string; data?: Record<string, unknown> }[] = [];
+		let busWake: (() => void) | undefined;
+		let contextHook!: (event: { agent: string; tools: Record<string, unknown>; sessionID?: string }) => void;
+		let toolHook!: (event: { tool: string; agent: string; sessionID?: string; input?: unknown }) => void;
+		const eventHost = { subscribe: () => ({ [Symbol.asyncIterator]() { return { next: async () => { for (;;) { const next = busQueue.shift(); if (next) return { value: next, done: false as const }; await new Promise<void>((resolve) => { busWake = resolve; }); } } } } }) };
+		const commands: CommandDefinition[] = [];
+		await setupTest({
+			location: { directory: "/workspace" },
+			event: eventHost,
+			session: { context: async () => [], hook: async (_name: string, callback: (event: { agent: string; tools: Record<string, unknown>; sessionID?: string }) => void) => { contextHook = callback; }, switchAgent: async () => {}, synthetic: async () => {}, prompt: async (input) => { const value = input as { id?: string; text?: string }; if (value.id?.startsWith("msg_fusion_nudge")) nudges.push(value.text); } },
+			command: { list: async () => ({ data: [] }), transform: async (callback) => { await callback({ add: (command) => commands.push(command) }); } },
+			tool: { hook: async (_name: string, callback: (event: { tool: string; agent: string; sessionID?: string; input?: unknown }) => void) => { toolHook = callback; }, list: async () => [{ id: "subagent", execute: async () => ({ output: { sessionID: "child", status: "completed", output: "done" } }) }], transform: async (callback) => { callback({ add: (tool) => tools.set(tool.name, tool) }); } },
+		}, storage);
+		const status = async () => JSON.parse((await tools.get("fusion_status")!.execute({}, context("one"))).content);
+		const settleTurn = async (parts: (string | { tool: string })[]) => {
+			contextHook({ agent: "fusion", tools: {}, sessionID: "one" });
+			busQueue.push({ type: "session.execution.started", data: { sessionID: "one" } });
+			busWake?.();
+			for (const part of parts) {
+				// Let the bus drain between parts so a hook call lands after the
+				// preceding part was processed, exactly like a live tool call.
+				await new Promise((resolve) => setTimeout(resolve, 5));
+				if (typeof part === "string") busQueue.push({ type: "session.text.ended", data: { sessionID: "one", text: part } });
+				else toolHook({ tool: part.tool, agent: "fusion", sessionID: "one" });
+				busWake?.();
+			}
+			busQueue.push({ type: "session.execution.succeeded", data: { sessionID: "one" } });
+			busWake?.();
+			await new Promise((resolve) => setTimeout(resolve, 25));
+		};
+		await commands[0].execute({ sessionID: "one", prompt: { text: "Build the thing" } });
+		await tools.get("fusion_delegate")!.execute({ action: "execute", brief: "build" }, context("one"));
+		// The live failure (2026-12-03 parity): the host drains queued synthetic
+		// messages — command output and completion notifications — inside the
+		// SAME running turn, so conversational replies follow the protocol's
+		// summary. Settlement must recognize the summary as the turn's
+		// concluding protocol response and complete the run.
+		await settleTurn([
+			"Final fix reconciled; all steps complete.\n## Fusion summary\nDone.",
+			"The run is fully settled; the finished run stays in place.",
+			"Run settled and complete; no action owed.",
+		]);
+		expect(nudges).toHaveLength(0);
+		let completed = await status();
+		expect(completed.phase).toBe("complete");
+		expect(completed.incomplete).toBe(false);
+		expect(completed.runActive).toBe(false);
+		// A summary part overtaken by later Fusion protocol work is not the
+		// turn's conclusion: the run stays active and the nudge fires.
+		await tools.get("fusion_reset")!.execute({}, context("one"));
+		await commands[0].execute({ sessionID: "one", prompt: { text: "Another task" } });
+		await tools.get("fusion_delegate")!.execute({ action: "execute", brief: "more" }, context("one"));
+		await settleTurn([
+			"Interim summary.\n## Fusion summary\nNot actually final.",
+			{ tool: "fusion_reconcile" },
+			"Reconciled the late completion; continuing.",
+		]);
+		expect(nudges).toHaveLength(1);
+		let active = await status();
+		expect(active.runActive).toBe(true);
+		expect(active.phase).not.toBe("complete");
+		// A later turn that ends with a fresh summary — again followed by
+		// synthetic replies — settles without another nudge.
+		await settleTurn([
+			"Re-audited everything.\n## Fusion summary\nAll requirements met.",
+			"Run complete; no action owed.",
+		]);
+		expect(nudges).toHaveLength(1);
+		completed = await status();
+		expect(completed.phase).toBe("complete");
+		expect(completed.incomplete).toBe(false);
+		expect(completed.runActive).toBe(false);
+	});
+
 	test("a backgrounded executor turn suppresses completion nudges and settles uncertain runs", async () => {
 		const tools = new Map<string, Tool>();
 		const storage = memoryStorage();
@@ -2760,8 +2838,8 @@ describe("/fusion-doctor command", () => {
 		await doctor.execute({ sessionID: "one" });
 		const text = doctorText(published);
 		expect(published.at(-1)!.description).toBe(`Fusion doctor\n${text}`);
-		expect(text).toContain("Fusion doctor (opencode, fusion-harness-extension@0.1.4): 8 ok");
-		expect(text).toContain("Fusion fusion-harness-extension@0.1.4 | host v2.2.5 (supported v2.2.3 – v2.2.5)");
+		expect(text).toContain("Fusion doctor (opencode, fusion-harness-extension@0.1.5): 8 ok");
+		expect(text).toContain("Fusion fusion-harness-extension@0.1.5 | host v2.2.5 (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)");
 		expect(text).toContain("ok — Mode: persistent mode off");
 		expect(text).toContain("ok — Tools:");
 		expect(text).toContain("ok — Agents: fusion, fusion-executor, fusion-scout available (plugin-contributed)");
@@ -2778,18 +2856,24 @@ describe("/fusion-doctor command", () => {
 	});
 
 	test("a host outside the supported range warns with the re-pin fix", async () => {
-		// The declaration stays narrow until live acceptance passes: a 2.3.x or
-		// 2.4.x host is model-free accepted but still warns, and so does a
-		// never-verified newer release.
+		// The declaration stays narrow: 2.3.x is model-free accepted but still
+		// warns (its serve-mode parent-completion gap was never live-cleared),
+		// and so does a never-verified newer release. The live-accepted 2.4
+		// legs (2.4.1 pinned host, 2.4.2 installed CLI) no longer warn.
 		const { doctor, published } = await doctorHarness({ appVersion: "2.3.0", agentMode: "absent" });
 		await doctor.execute({ sessionID: "one" });
 		const text = doctorText(published);
-		expect(text).toContain("warn — Versions: Fusion fusion-harness-extension@0.1.4 | host 2.3.0 (supported v2.2.3 – v2.2.5)");
+		expect(text).toContain("warn — Versions: Fusion fusion-harness-extension@0.1.5 | host 2.3.0 (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)");
 		expect(text).toContain("re-pinned and its surfaces reverified");
 		expect(text).toContain("docs/install.md");
-		const newer = await doctorHarness({ appVersion: "2.4.1", agentMode: "absent" });
+		const newer = await doctorHarness({ appVersion: "2.5.0", agentMode: "absent" });
 		await newer.doctor.execute({ sessionID: "one" });
-		expect(doctorText(newer.published)).toContain("warn — Versions: Fusion fusion-harness-extension@0.1.4 | host 2.4.1 (supported v2.2.3 – v2.2.5)");
+		expect(doctorText(newer.published)).toContain("warn — Versions: Fusion fusion-harness-extension@0.1.5 | host 2.5.0 (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)");
+		for (const accepted of ["2.4.1", "2.4.2"]) {
+			const host = await doctorHarness({ appVersion: accepted, agentMode: "absent" });
+			await host.doctor.execute({ sessionID: "one" });
+			expect(doctorText(host.published)).toContain(`ok — Versions: Fusion fusion-harness-extension@0.1.5 | host ${accepted} (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)`);
+		}
 	});
 
 	test("a configured model missing from the live catalog fails with the reused resolver's message", async () => {
@@ -4099,6 +4183,40 @@ describe("backgrounded scouts adopt their exact completion (C4)", () => {
 		description: requestId,
 		metadata: { source: "subagent", childID, agent: "fusion-scout", state },
 		text: `<subagent sessionID="${childID}" state="${state}" description="${requestId}">\n${body}\n</subagent>`,
+	});
+
+	test.each(["exact", "parent", "child", "request", "agent", "state", "wrapper"])("queued completion proof validates %s identity without waiting for transcript drain", async (variant) => {
+		const tools = new Map<string, Tool>();
+		const queue: { type: string; data: Record<string, unknown> }[] = [];
+		let wake: (() => void) | undefined;
+		let submissions = 0;
+		const eventHost = { subscribe: () => ({ async *[Symbol.asyncIterator]() {
+			for (;;) {
+				if (queue.length) yield queue.shift()!;
+				else await new Promise<void>((resolve) => { wake = resolve; });
+			}
+		} }) };
+		await setupTest({ location: { directory: tmpdir() }, event: eventHost, session: { context: async () => [], hook: async () => {} }, tool: {
+			hook: async () => {},
+			list: async () => [{ id: "subagent", execute: async (input, nativeContext) => {
+				submissions++;
+				await nativeContext.progress({ sessionID: "scout-child" });
+				const payload = notification(variant === "request" ? `${input.description}-foreign` : input.description, variant === "child" ? "other-child" : "scout-child", "completed", "queued answer");
+				if (variant === "agent") payload.metadata.agent = "fusion-executor";
+				if (variant === "state") Object.assign(payload.metadata, { state: "running" });
+				if (variant === "wrapper") payload.text = "unwrapped answer";
+				queue.push({ type: "session.inbox.enqueued", data: { sessionID: variant === "parent" ? "foreign" : "one", item: { type: "synthetic", payload } } });
+				wake?.();
+				await new Promise((resolve) => setTimeout(resolve, 0));
+				return { output: { sessionID: "scout-child", status: "running", output: "backgrounded" } };
+			} }],
+			transform: async (callback) => { callback({ add: (tool) => tools.set(tool.name, tool) }); },
+		} }, memoryStorage(), { scoutSettleTimeoutMs: 30 });
+		const result = await tools.get("fusion_scout")!.execute({ questions: ["q"] }, context("one"));
+		expect(submissions).toBe(1);
+		expect(result.metadata?.status).toBe(variant === "exact" ? "completed" : "pending");
+		if (variant === "exact") expect(result.content).toContain("queued answer");
+		else expect(result.content).not.toContain("queued answer");
 	});
 
 	test("the notification matcher never adopts foreign evidence", () => {

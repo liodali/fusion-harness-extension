@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { MAX_SETTLE_NUDGES } from "../src/limits.ts";
-import { FUSION_SUMMARY_HEADING } from "../src/prompts.ts";
+import { FUSION_SUMMARY_HEADING, isSummaryHeadingLine } from "../src/prompts.ts";
 import { needsContinuation } from "../src/settle.ts";
 
 const BASE = {
@@ -58,5 +58,18 @@ describe("needsContinuation", () => {
 			lastAssistantText: FUSION_SUMMARY_HEADING,
 		});
 		expect(nudge).toBeDefined();
+	});
+
+	test("the heading must open its own line: quoted or inline mentions are not summaries", () => {
+		expect(isSummaryHeadingLine(`${FUSION_SUMMARY_HEADING}\nDone.`)).toBe(true);
+		expect(isSummaryHeadingLine(`All steps complete.\n\n${FUSION_SUMMARY_HEADING}\n\nBody.`)).toBe(true);
+		expect(isSummaryHeadingLine(`${FUSION_SUMMARY_HEADING}: everything done`)).toBe(true);
+		expect(isSummaryHeadingLine("The plan said \"" + FUSION_SUMMARY_HEADING + "\" would come last.")).toBe(false);
+		expect(isSummaryHeadingLine(`See the ${FUSION_SUMMARY_HEADING} section above.`)).toBe(false);
+		expect(isSummaryHeadingLine(`Written ${FUSION_SUMMARY_HEADING}s so far.`)).toBe(false);
+		// The quoted mention must not suppress the audit nudge either.
+		expect(
+			needsContinuation({ ...BASE, lastAssistantText: `The plan said "${FUSION_SUMMARY_HEADING}" would come last.\nStill reviewing.` }),
+		).toBeDefined();
 	});
 });

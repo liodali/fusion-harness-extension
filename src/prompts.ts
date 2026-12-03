@@ -4,6 +4,17 @@ export { MAX_FINAL_FIXES, MAX_REVISIONS, MAX_SCOUT_CALLS };
 
 export const FUSION_SUMMARY_HEADING = "## Fusion summary";
 
+/** The protocol's summary opens with the heading on its own line. A sentence
+ * that merely QUOTES the heading mid-line ("The plan said "## Fusion summary"
+ * would come last") is not a summary, and a part that opens with an intro
+ * sentence before the heading is one (observed live: the supervisor writes
+ * "…— giving the summary …\n\n## Fusion summary\n…"). Line-anchored matching
+ * accepts exactly that range. */
+const summaryHeadingPattern = new RegExp(`(^|\\n)[ \\t]*${FUSION_SUMMARY_HEADING}([^\\w]|$)`);
+export function isSummaryHeadingLine(text: string): boolean {
+	return summaryHeadingPattern.test(text);
+}
+
 export const SCOUT_SYSTEM_PROMPT = `You are the Fusion scout: a read-only investigator working in the same repository as the supervisor session.
 
 - Answer each question concisely and cite concrete evidence as path:line references from the repository.

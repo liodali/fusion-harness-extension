@@ -3,8 +3,37 @@ import { delegateInput, delegateMonitor } from "../src/opencode/delegate-present
 import { actionLabel, elapsedLabel, latestDelegateActivity } from "../src/opencode/activity-view.ts";
 import { stopFeedback, type ExecutorStop } from "../src/opencode/executor-stop.ts";
 import type { WorkerEvent, ExecutorEvent } from "../src/core/worker.ts";
+import { Schema } from "effect";
+import { SessionEvent } from "@opencode/schema/session-event";
 
 const event = (value: ExecutorEvent) => ({ event: value }) as WorkerEvent;
+
+test("every activity transition satisfies the real native progress-event schema", async () => {
+	// Validate the original values, without JSON.stringify first: serialization
+	// would hide undefined properties and mask the host's in-process failure.
+	const decode = Schema.decodeUnknownSync(SessionEvent.Tool.Progress);
+	for (const requestId of [undefined, "request"]) {
+		const updates: Record<string, unknown>[] = [];
+		const monitor = delegateMonitor({ action: "execute", title: "Task", streaming: true, requestId, now: () => 1000, progress: async (update) => { updates.push(update); } });
+		const check = async () => {
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			for (const metadata of updates.splice(0)) {
+				expect(() => decode({ id: "evt_progress", created: 1000, type: "session.tool.progress", data: { sessionID: "ses_parent", assistantMessageID: "msg_assistant", id: "call", metadata } })).not.toThrow();
+			}
+			expect(() => Schema.decodeUnknownSync(Schema.Json)(monitor.snapshot())).not.toThrow();
+		};
+		monitor.start(); await check();
+		await monitor.nativeProgress({ sessionID: "child" }); await check();
+		monitor.waitOpened({ kind: "permission", label: "read", since: 1000 }); await check();
+		monitor.waitClosed({ outcome: "answered" }); await check();
+		monitor.requestStop(); await check();
+		await monitor.finish("completed"); await check();
+		expect(Object.hasOwn(monitor.snapshot(), "wait")).toBe(false);
+		expect(Object.hasOwn(monitor.snapshot(), "recovery")).toBe(false);
+	}
+	const broken = { fusion: { wait: undefined } };
+	expect(() => decode({ id: "evt_progress", created: 1000, type: "session.tool.progress", data: { sessionID: "ses_parent", assistantMessageID: "msg_assistant", id: "call", metadata: broken } })).toThrow();
+});
 
 test("compact input preserves the full brief and original task; legacy direct calls remain valid", () => {
 	const brief = "Instructions\n".repeat(1000);
