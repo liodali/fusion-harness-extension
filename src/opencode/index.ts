@@ -601,14 +601,14 @@ export default {
 		// completion notifications) inside the SAME running turn: each appends
 		// a conversational reply after the protocol's summary, so the turn's
 		// FINAL text part is not necessarily the summary. Every text part is
-		// tracked with the Fusion protocol tool executions between them, and
-		// settlement evaluates the last summary part that no later protocol
-		// work overtook — falling back to the final part when no such summary
-		// exists (observed live: parity run 1 settled only as incomplete
-		// after its nudges, 2026-12-03, with three valid summary parts in the
-		// observer record).
-		type SupervisorTurnText = { parts: string[]; fusionTools: number; fusionToolsAtSummary?: number; summaryPart?: string };
-		const emptyTurnText = (): SupervisorTurnText => ({ parts: [], fusionTools: 0 });
+		// tracked with the summary-invalidating tool executions between them,
+		// and settlement evaluates the last summary part that no later
+		// protocol or file-mutating work overtook — falling back to the final
+		// part when no such summary exists (observed live: parity run 1
+		// settled only as incomplete after its nudges, 2026-12-03, with three
+		// valid summary parts in the observer record).
+		type SupervisorTurnText = { parts: string[]; turnWork: number; turnWorkAtSummary?: number; summaryPart?: string };
+		const emptyTurnText = (): SupervisorTurnText => ({ parts: [], turnWork: 0 });
 		const supervisorText = new Map<string, SupervisorTurnText>();
 		const turnText = (sessionID: string): SupervisorTurnText => {
 			let record = supervisorText.get(sessionID);
@@ -653,7 +653,7 @@ export default {
 				const record = turnText(sessionID);
 				const text = data.text.slice(-20000);
 				record.parts.push(text);
-				if (isSummaryHeadingLine(text)) { record.summaryPart = text; record.fusionToolsAtSummary = record.fusionTools; }
+				if (isSummaryHeadingLine(text)) { record.summaryPart = text; record.turnWorkAtSummary = record.turnWork; }
 				return;
 			}
 			const terminal = event.type === "session.execution.succeeded" ? "completed" : event.type === "session.execution.interrupted" ? "aborted" : event.type === "session.execution.failed" ? "error" : undefined;
@@ -663,10 +663,10 @@ export default {
 			supervisorText.delete(sessionID);
 			const lastPart = record?.parts.at(-1) ?? "";
 			// The turn's concluding protocol response: its latest summary part
-			// when no Fusion protocol tool ran after that part (parts after it
-			// are replies to synthetic messages the host drained mid-turn), else
+			// when no invalidating work ran after that part (parts after it are
+			// replies to synthetic messages the host drained mid-turn), else
 			// the turn's final part.
-			const concludingSummary = record !== undefined && record.summaryPart !== undefined && record.fusionTools === record.fusionToolsAtSummary ? record.summaryPart : undefined;
+			const concludingSummary = record !== undefined && record.summaryPart !== undefined && record.turnWork === record.turnWorkAtSummary ? record.summaryPart : undefined;
 			const status = run.runtime.status(run.handle);
 			// A backgrounded executor, an in-flight reconciliation, or a running
 			// scout means the turn is not really settled — for ANY terminal,
@@ -840,17 +840,24 @@ export default {
 			}
 			return activeScout?.entry;
 		}
-		// Fusion protocol tools run inside the supervisor's turn: a summary part
-		// overtaken by a later delegation, reconciliation, scout, stop, or reset
-		// is not the turn's conclusion, so settlement counts these calls per
-		// turn. Read-only observability tools (status, stats, resume, configure)
-		// never reopen protocol work.
-		const FUSION_PROTOCOL_TOOLS = new Set(["fusion_delegate", "fusion_reconcile", "fusion_scout", "fusion_stop", "fusion_reset"]);
+		// A summary part overtaken by later work is not the turn's conclusion,
+		// so settlement counts summary-invalidating tool executions per turn:
+		// Fusion protocol tools (delegation, reconciliation, scout, stop,
+		// reset) AND every tool that is not known read-only — a reproduced
+		// P2 failure had the supervisor `write` a file after the summary, end
+		// the turn with "verification pending", and the run settled complete
+		// with unaudited changes. Unknown tools default to invalidating: a
+		// false invalidation costs one bounded nudge, while a false complete
+		// hides changed work. Read-only classification is an explicit allowlist
+		// (native read/grep/glob/ls, web fetch/search, skill loading, and
+		// Fusion's observability tools) — a read-only shell command still
+		// counts because the tool name cannot prove its arguments.
+		const SUMMARY_SAFE_TOOLS = new Set(["read", "grep", "glob", "ls", "webfetch", "websearch", "skill", "fusion_status", "fusion_stats", "fusion_resume", "fusion_configure"]);
 		await ctx.tool.hook("execute.before", (event) => {
 			if (event.agent === "fusion" && event.tool === "subagent") throw new Error("Use fusion_delegate to start Fusion executor work.");
 			if (typeof event.sessionID === "string") {
 				const record = supervisorText.get(event.sessionID);
-				if (record && FUSION_PROTOCOL_TOOLS.has(event.tool)) record.fusionTools += 1;
+				if (record && !SUMMARY_SAFE_TOOLS.has(event.tool)) record.turnWork += 1;
 			}
 			if (event.agent !== SCOUT_AGENT) return;
 			const guard = resolveScoutGuard(event);

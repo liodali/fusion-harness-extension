@@ -1,12 +1,12 @@
 # Pi SDK 1.6.0 / OpenCode plugin SDK alignment (2.3.2 → 2.4.1)
 
-Status: **complete for v0.1.5** (2026-12-03, evening). The installed-package
-parity gate passed on the pinned OpenCode **2.4.1** host and on the
-operator's installed **2.4.2** CLI, and Pi parity passed on 1.6.0; the
-supported-host declaration is final: **OpenCode v2.2.3 – v2.2.5 and
-v2.4.1 – v2.4.2** (2.3.x stays model-free accepted only). The historical 2.3
-serve-mode failure remains recorded in plan C6; the full evidence trail is
-below.
+Status: **complete for v0.1.6** (2026-12-04). The installed-package parity
+gate passed on the pinned OpenCode **2.4.1** host and on the operator's
+installed **2.4.2** CLI, and Pi parity passed on 1.6.0; the supported-host
+declaration is final: **OpenCode v2.2.3 – v2.2.5 and v2.4.1 – v2.4.2**
+(2.3.x stays model-free accepted only). v0.1.6 ships the P2 settlement
+follow-up over the published v0.1.5. The historical 2.3 serve-mode failure
+remains recorded in plan C6; the full evidence trail is below.
 
 Six items, each with its verification:
 
@@ -420,3 +420,49 @@ signal), so Fusion now owns the validation:
 - Live (model-consuming) acceptance not run in this batch: the Pi parity
   fixture is opt-in, and OpenCode serve-mode model calls remain blocked by
   the upstream hang (plan C6). No support-range change.
+
+### P2 review round and v0.1.6 (2026-12-04)
+
+Two P2 findings were raised against the just-published v0.1.5.
+
+1. **Stale summaries could complete changed work.** The settlement counter
+   invalidated a summary only for Fusion protocol tools; a review
+   reproduction showed a native `write` after the summary, a trailing
+   "verification pending", and a turn that settled complete with unaudited
+   changes on disk. Invalidating work now covers every tool that is not
+   known read-only — the allowlist is native read/grep/glob/ls, web
+   fetch/search, skill loading, and Fusion's observability tools; unknown
+   tools and shell default to invalidating, because a false invalidation
+   costs one bounded nudge while a false complete hides changed work.
+   Regressions cover the native-write-after-summary case (nudged) and the
+   read-only-after-summary control (settles). Full suite 661 pass / 0 fail.
+2. **Support claims vs. recorded evidence.** The review asserted the latest
+   recorded 2.4.2 parity run still failed; verified against the artifacts,
+   the LATEST 2.4.2 run is the 18:47 rerun
+   (`artifacts/opencode-parity-2026-12-03T184737-398Z.json`, `ok: true`,
+   exact `gamma\n`, same release tarball SHA) — the `gamma\n\n` failure is
+   the earlier 18:43 attempt
+   (`artifacts/opencode-parity-2026-12-03T184333-512Z.json`), retained as
+   evidence. The operator reviewed the verification and kept the
+   **v2.4.1 – v2.4.2** declaration standing under the repo's
+   attempt-supersession precedent.
+
+Because the published v0.1.5 tag and its artifacts carry the stale-summary
+hole, the fix ships as **v0.1.6**: version bump, the invalidation fix and
+its regressions, and refreshed docs in one release. Artifacts
+(`fusion-opencode-0.1.6.tgz` SHA256
+`88d2dd03e89e45da6a7c533ba4855d6ab4f4b73bd716e90a13b3f6f0eb3da55e`,
+`fusion-harness-extension-0.1.6.tgz` SHA256
+`3bea8935560ae1867f7770d0ec8bd70bf6fa860ed8962442002bb60c907215e3`).
+Model-free gates on the exact artifact: clean install
+(`clean-install-2026-12-04T104017-207Z.json`), consumer install
+(`consumer-install-2026-12-04T104032-449Z.json`), dedicated package load —
+all green; suite and typecheck green. The Pi surface is unchanged by the
+fix, so the Pi parity pass of 2026-12-03 stands. Fresh OpenCode
+installed-package parity on both live-accepted hosts against the 0.1.6
+artifact: **passed on the pinned 2.4.1 host**
+(`artifacts/opencode-parity-2026-12-04T104402-807Z.json`) and **passed on
+the installed 2.4.2 CLI** (`artifacts/opencode-parity-2026-12-04T104335-892Z.json`)
+— run 1 settled at its first turn end with zero nudges on both hosts, with
+exact content, both review/audit windows, honest accounting, cross-session
+recovery, persistent mode and clean release.

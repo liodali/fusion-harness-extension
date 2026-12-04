@@ -229,3 +229,15 @@ turn (nudges), and the quoted-heading rejection; the pinned 2.4.1
 installed-package parity settled run 1 at its first turn end with zero
 nudges and exact content; Pi parity validated both directions of the rule
 on real `agent_before_settled` hooks. Full suite: 661 pass / 0 fail.
+
+P2 review follow-up (same day): the first cut invalidated a summary only for
+Fusion protocol tools, and a reproduced stale-summary completion slipped
+through — a native `write` after the summary, a trailing "verification
+pending", and the turn ended with the run reported complete and unaudited
+changes on disk. Invalidation now covers every tool that is not known
+read-only: the allowlist is native read/grep/glob/ls, web fetch/search,
+skill loading, and Fusion's observability tools (status, stats, resume,
+configure); unknown tools and shell default to invalidating, because a
+false invalidation costs one bounded nudge while a false complete hides
+changed work. Regressions cover the native-write case and the
+read-only control that must still settle.

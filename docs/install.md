@@ -77,10 +77,10 @@ the host; the ownership registry is shared across harnesses (below).
 
 ## Installing for OpenCode
 
-### Native Git install (Fusion 0.1.5+, live-accepted OpenCode hosts)
+### Native Git install (Fusion 0.1.6+, live-accepted OpenCode hosts)
 
 ```sh
-opencode plugin add 'github:liodali/fusion-harness-extension#v0.1.5'
+opencode plugin add 'github:liodali/fusion-harness-extension#v0.1.6'
 ```
 
 This installs into OpenCode's global plugin configuration. Restart OpenCode
@@ -88,7 +88,7 @@ in your workspace, then use `/fusion-config` and `/fusion-run <task>`.
 All three agents are registered automatically; no wrapper or Markdown copy
 is needed. Remove any previous Fusion wrapper before enabling the package.
 The referenced release tag must exist on GitHub. To use the development
-branch after these changes are pushed, replace `#v0.1.5` with `#main`.
+branch after these changes are pushed, replace `#v0.1.6` with `#main`.
 
 The Git package preserves its Pi default export and supplies OpenCode through
 `exports["./server"]`, which OpenCode v2.2.5 prefers over `exports["."]`.
