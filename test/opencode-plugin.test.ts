@@ -2866,8 +2866,8 @@ describe("/fusion-doctor command", () => {
 		await doctor.execute({ sessionID: "one" });
 		const text = doctorText(published);
 		expect(published.at(-1)!.description).toBe(`Fusion doctor\n${text}`);
-		expect(text).toContain("Fusion doctor (opencode, fusion-harness-extension@0.1.6): 8 ok");
-		expect(text).toContain("Fusion fusion-harness-extension@0.1.6 | host v2.2.5 (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)");
+		expect(text).toContain("Fusion doctor (opencode, fusion-harness-extension@0.1.7): 8 ok");
+		expect(text).toContain("Fusion fusion-harness-extension@0.1.7 | host v2.2.5 (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)");
 		expect(text).toContain("ok — Mode: persistent mode off");
 		expect(text).toContain("ok — Tools:");
 		expect(text).toContain("ok — Agents: fusion, fusion-executor, fusion-scout available (plugin-contributed)");
@@ -2891,16 +2891,16 @@ describe("/fusion-doctor command", () => {
 		const { doctor, published } = await doctorHarness({ appVersion: "2.3.0", agentMode: "absent" });
 		await doctor.execute({ sessionID: "one" });
 		const text = doctorText(published);
-		expect(text).toContain("warn — Versions: Fusion fusion-harness-extension@0.1.6 | host 2.3.0 (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)");
+		expect(text).toContain("warn — Versions: Fusion fusion-harness-extension@0.1.7 | host 2.3.0 (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)");
 		expect(text).toContain("re-pinned and its surfaces reverified");
 		expect(text).toContain("docs/install.md");
 		const newer = await doctorHarness({ appVersion: "2.5.0", agentMode: "absent" });
 		await newer.doctor.execute({ sessionID: "one" });
-		expect(doctorText(newer.published)).toContain("warn — Versions: Fusion fusion-harness-extension@0.1.6 | host 2.5.0 (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)");
+		expect(doctorText(newer.published)).toContain("warn — Versions: Fusion fusion-harness-extension@0.1.7 | host 2.5.0 (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)");
 		for (const accepted of ["2.4.1", "2.4.2"]) {
 			const host = await doctorHarness({ appVersion: accepted, agentMode: "absent" });
 			await host.doctor.execute({ sessionID: "one" });
-			expect(doctorText(host.published)).toContain(`ok — Versions: Fusion fusion-harness-extension@0.1.6 | host ${accepted} (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)`);
+			expect(doctorText(host.published)).toContain(`ok — Versions: Fusion fusion-harness-extension@0.1.7 | host ${accepted} (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)`);
 		}
 	});
 

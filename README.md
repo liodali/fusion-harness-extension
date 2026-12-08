@@ -31,7 +31,7 @@ flowchart LR
 | | Pi | OpenCode |
 | --- | --- | --- |
 | Worker runtime | Pi SDK sessions; optional Durable backend | Native subagent sessions |
-| Model selection | Price-tiered picker and curated model cohort | Host catalog through `fusion_configure` |
+| Model selection | Price-tiered picker and curated model cohort | Host catalog through `fusion_configure` and the `/fusion-models` TUI picker |
 | Start a task | `/fusion <task>` | `/fusion-run <task>` |
 | Persistent mode | `/fusion-mode` toggle | `/fusion-mode on` / `off` |
 | Dependencies | Compatible Pi host packages | No Pi SDK dependencies |
@@ -40,11 +40,11 @@ flowchart LR
 
 ### OpenCode quick start
 
-For Fusion **0.1.6+**, use a live-accepted OpenCode host — **2.2.3–2.2.5** or
+For Fusion **0.1.7+**, use a live-accepted OpenCode host — **2.2.3–2.2.5** or
 **2.4.1–2.4.2** — and Bun for native Git installation:
 
 ```sh
-opencode plugin add 'github:liodali/fusion-harness-extension#v0.1.6'
+opencode plugin add 'github:liodali/fusion-harness-extension#v0.1.7'
 ```
 
 Restart OpenCode, then use `/fusion-config` and `/fusion-run <task>`. The
@@ -65,7 +65,7 @@ replacing the tarball path with your download:
 
 ```sh
 cd /path/to/your/project
-bun add /path/to/fusion-opencode-0.1.6.tgz
+bun add /path/to/fusion-opencode-0.1.7.tgz
 ```
 
 Then add the plugin to your project's `opencode.json(c)`. **Append to the
@@ -97,6 +97,7 @@ copy. Configure your provider credentials through OpenCode, then try:
 /fusion-run Implement a small improvement and verify it with the relevant checks.
 /fusion-config list
 /fusion-config opencode-go/glm-5.3-flash
+/fusion-models
 /fusion-status
 /fusion-stats
 /fusion-clean
@@ -107,7 +108,10 @@ reviews its work. `/fusion-config` shows or sets the executor and scout model
 (`list [filter]` for catalog choices, `<provider>/<model> [variant]` to select —
 validated against the host catalog, split on the first slash so model IDs with
 slashes work, saved across restarts). The supervisor's own model stays
-OpenCode's native selector. OpenCode uses `/fusion-mode` (no arguments shows
+OpenCode's native selector — the TUI picker (`/fusion-models`, also in the
+command palette) displays it and selects the executor/scout model from the
+host catalog, variants included, applying the pick through `/fusion-config`
+with the same validation. OpenCode uses `/fusion-mode` (no arguments shows
 the current mode) and `/fusion-mode on` / `/fusion-mode off` for persistent
 mode, which `/fusion-status` also reports. After an interruption, use
 `/fusion-resume` and follow its recovery instructions. To diagnose an

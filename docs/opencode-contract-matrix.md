@@ -241,3 +241,40 @@ configure); unknown tools and shell default to invalidating, because a
 false invalidation costs one bounded nudge while a false complete hides
 changed work. Regressions cover the native-write case and the
 read-only control that must still settle.
+
+## Model picker TUI surface (2026-12-08, OpenCode 2.4.x)
+
+`/fusion-models` (TUI keymap command, also in the command palette) consumes
+host surfaces newer than everything pinned above, each capability-checked
+at runtime: `ctx.keymap.layer` with a `KeymapCommand`
+(`{id, title, description, palette, slash: {name}, run}`), `ctx.ui.dialog`
+(`select` with `{title, options: {value,title,description,category},
+current}`, `alert/confirm/prompt` unused), `ctx.ui.router.current()` →
+`Route`, `ctx.client.model.list()` → `ModelListOutput.data` (enabled
+filtering is Fusion's), `ctx.data.session.get` → `SessionInfo.model` for the
+supervisor display, and `ctx.data.session.pending.{list,sync}` to read the
+/fusion-config outputs the server command already publishes. A host without
+any of these registers nothing — the text contract stays authoritative.
+
+Two honest limits are pinned: the supervisor's model is DISPLAYED only,
+because the public client API exposes no session-model setter
+(`session.update` covers title/metadata/permissions/archived; OpenCode's
+own model picker owns that choice), and the picker applies its selection
+through the `/fusion-config` command rather than writing plugin state
+directly, so catalog validation and persistence keep one authoritative
+path — the confirmation toast quotes the command's own output, including
+validation failures.
+
+Verification: `bun run test:opencode-model-picker` mounts the real TUI
+module in a live terminal with the REAL keymap, router, and toast (only the
+catalog, dialog, session client, and session data store are scripted).
+Live on the operator's 2.4.4 host it proves the capability probe, the
+registration through the real keymap layer, the dialog content — both
+roles' current values in the title, the enabled catalog sorted and grouped,
+the saved preference as the current marker, the disabled model filtered —
+the variant prompt for a variant model, the applied command text
+(`prov/variant-model medium`), and the rendered confirmation toast
+(`artifacts/opencode-model-picker-*.json`). The fixture branches on the
+capability probe so older matrix legs assert the degradation (no
+registration, no dialog, no crash) instead of the full flow. CI runs it in
+the native battery on every pinned host.

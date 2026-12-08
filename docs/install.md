@@ -77,10 +77,10 @@ the host; the ownership registry is shared across harnesses (below).
 
 ## Installing for OpenCode
 
-### Native Git install (Fusion 0.1.6+, live-accepted OpenCode hosts)
+### Native Git install (Fusion 0.1.7+, live-accepted OpenCode hosts)
 
 ```sh
-opencode plugin add 'github:liodali/fusion-harness-extension#v0.1.6'
+opencode plugin add 'github:liodali/fusion-harness-extension#v0.1.7'
 ```
 
 This installs into OpenCode's global plugin configuration. Restart OpenCode
@@ -88,7 +88,7 @@ in your workspace, then use `/fusion-config` and `/fusion-run <task>`.
 All three agents are registered automatically; no wrapper or Markdown copy
 is needed. Remove any previous Fusion wrapper before enabling the package.
 The referenced release tag must exist on GitHub. To use the development
-branch after these changes are pushed, replace `#v0.1.6` with `#main`.
+branch after these changes are pushed, replace `#v0.1.7` with `#main`.
 
 The Git package preserves its Pi default export and supplies OpenCode through
 `exports["./server"]`, which OpenCode v2.2.5 prefers over `exports["."]`.
@@ -251,7 +251,22 @@ tool the supervisor can call share one serialized operation that validates
 against the live host catalog before mutating anything, persists the
 preference across restarts, and applies it to the current run only while no
 executor/scout work has started (otherwise it is saved for the next run).
-Invalid input changes nothing. On Pi, `fusion-config` is the equivalent
+Invalid input changes nothing.
+
+In the OpenCode **TUI**, `/fusion-models` (also in the command palette) opens
+an interactive picker for the same operation: it shows the supervisor's
+current model and the saved executor/scout preference in the dialog title,
+lists the enabled host catalog grouped by provider with the current selection
+marked, prompts for a variant when the chosen model declares them, and
+applies the pick through `/fusion-config` so the same catalog validation and
+persistence stay authoritative — the confirmation toast quotes the command's
+own output, including validation failures. The supervisor's model is
+displayed only: OpenCode's native model picker owns that choice (the public
+client API exposes no session-model setter), so Fusion never pretends to
+configure it. Hosts without the plugin dialog surface register nothing and
+keep the text commands above.
+
+On Pi, `fusion-config` is the equivalent
 command and accepts the same non-interactive paths, so you are never forced
 into the selection dialogs: `/fusion-config` shows the current
 configuration; `/fusion-config list [filter]` lists catalog choices with

@@ -39,7 +39,7 @@ jobs:
           bun test
           bun run typecheck
           bun run test:pi-load
-          bun run test:syntax test/integration/artifact.mjs test/integration/clean-install.mjs test/integration/opencode-native-surface.mjs test/integration/opencode-package-load.mjs test/integration/opencode-tool-visibility.mjs test/integration/opencode-delegate-display.mjs test/integration/opencode-stop-native.mjs test/integration/opencode-scout-background.mjs
+          bun run test:syntax test/integration/artifact.mjs test/integration/clean-install.mjs test/integration/opencode-native-surface.mjs test/integration/opencode-package-load.mjs test/integration/opencode-tool-visibility.mjs test/integration/opencode-delegate-display.mjs test/integration/opencode-model-picker.mjs test/integration/opencode-stop-native.mjs test/integration/opencode-scout-background.mjs
       - name: Test a clean OpenCode consumer install
         run: bun run test:clean-install
       - name: Pack installable plugins
@@ -106,6 +106,7 @@ jobs:
         run: |
           FUSION_OPENCODE_TARBALL="$TARBALL" bun run test:opencode-package-load
           FUSION_OPENCODE_TARBALL="$TARBALL" bun run test:opencode-delegate-display
+          FUSION_OPENCODE_TARBALL="$TARBALL" bun run test:opencode-model-picker
           FUSION_OPENCODE_TARBALL="$TARBALL" bun run test:opencode-stop-native
           FUSION_OPENCODE_TARBALL="$TARBALL" bun run test:opencode-scout-background
       - name: Upload install test evidence
