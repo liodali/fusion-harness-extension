@@ -1,6 +1,6 @@
 {
   "name": "fusion-harness-extension",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Supervisor-executor orchestration extension for multiple harnesses (Pi and OpenCode today)",
   "type": "module",
   "keywords": [
@@ -52,6 +52,7 @@
     "test:opencode-native": "bun test/integration/opencode-native-surface.mjs",
     "test:opencode-tool-visibility": "bun test/integration/opencode-tool-visibility.mjs",
     "test:opencode-delegate-display": "bun test/integration/opencode-delegate-display.mjs",
+    "test:opencode-model-picker": "bun test/integration/opencode-model-picker.mjs",
     "test:opencode-stop-native": "bun test/integration/opencode-stop-native.mjs",
     "test:opencode-package-load": "bun test/integration/opencode-package-load.mjs",
     "test:opencode-parity": "bun run test:opencode-parity-syntax && bun test/integration/opencode-parity.mjs",

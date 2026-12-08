@@ -1974,6 +1974,7 @@ export default {
 				"  /fusion-config list [filter]",
 				"The selection splits on the first slash, so model IDs containing slashes work.",
 				"The executor and the scout share the chosen model; the supervisor's model stays OpenCode's own selector.",
+				"In the OpenCode TUI, /fusion-models (also in the command palette) opens an interactive catalog picker when the host provides the dialog surface.",
 			].join("\n");
 		}
 		/** Release settled Fusion resources for a session, or a settled workspace record left by another one. */

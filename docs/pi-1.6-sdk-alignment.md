@@ -1,12 +1,13 @@
 # Pi SDK 1.6.0 / OpenCode plugin SDK alignment (2.3.2 → 2.4.1)
 
-Status: **complete for v0.1.6** (2026-12-04). The installed-package parity
+Status: **complete for v0.1.7** (2026-12-08). The installed-package parity
 gate passed on the pinned OpenCode **2.4.1** host and on the operator's
-installed **2.4.2** CLI, and Pi parity passed on 1.6.0; the supported-host
+installed CLI, and Pi parity passed on 1.6.0; the supported-host
 declaration is final: **OpenCode v2.2.3 – v2.2.5 and v2.4.1 – v2.4.2**
-(2.3.x stays model-free accepted only). v0.1.6 ships the P2 settlement
-follow-up over the published v0.1.5. The historical 2.3 serve-mode failure
-remains recorded in plan C6; the full evidence trail is below.
+(2.3.x stays model-free accepted only). v0.1.6 shipped the P2 settlement
+follow-up; v0.1.7 adds the interactive `/fusion-models` TUI picker. The
+historical 2.3 serve-mode failure remains recorded in plan C6; the full
+evidence trail is below.
 
 Six items, each with its verification:
 
@@ -466,3 +467,39 @@ the installed 2.4.2 CLI** (`artifacts/opencode-parity-2026-12-04T104335-892Z.jso
 — run 1 settled at its first turn end with zero nudges on both hosts, with
 exact content, both review/audit windows, honest accounting, cross-session
 recovery, persistent mode and clean release.
+
+### v0.1.7: the interactive model picker (2026-12-08)
+
+Operator request: `/fusion-config` on OpenCode showed one model with no
+role-aware view and no dialog UX. Fusion now registers a TUI keymap command
+— `/fusion-models`, also in the command palette — that opens the host's
+native select dialog over the enabled catalog: the title shows BOTH roles
+(the supervisor's current session model, which OpenCode's own picker owns —
+the public client API has no session-model setter — and the saved
+executor/scout preference), options are grouped by provider with the current
+selection marked and the disabled entries filtered, a variant model prompts
+for its variant, and the pick applies through the `/fusion-config` command
+so catalog validation and persistence keep one authoritative path; the
+confirmation toast quotes the command's own output. Every consumed surface
+(`ctx.keymap.layer`, `ctx.ui.dialog.select`, `ctx.ui.router.current`,
+`ctx.client.model.list`, `ctx.data.session.get`,
+`ctx.data.session.pending`) is capability-checked at runtime; a host without
+them registers nothing and keeps the text contract.
+
+Verification: the pure picker logic is unit-covered (8 tests — option
+construction, both pinned output-parses including slash- and dot-containing
+model IDs, variant choices, applied text, honest supervisor labels); the
+model-free TUI fixture (`bun run test:opencode-model-picker`) mounts the real
+TUI module in a live terminal with the REAL keymap, router, and toast and
+scripts only the catalog, dialog, session client, and session data store —
+on the operator's installed 2.4.4 host it proved the capability probe, the
+registration through the real keymap layer, both dialogs' content, the
+variant prompt, the applied command (`prov/variant-model medium`), and the
+rendered confirmation toast. The fixture branches on the capability probe so
+the CI matrix's older hosts assert the degradation (no registration, no
+dialog, no crash) rather than the full flow. The run/settlement paths are
+untouched by this release — the only server-side change is one
+`/fusion-config` hint line — so the live parity evidence of 2026-12-03/04
+stands for v0.1.7's run behavior. Full suite 669 pass / 0 fail, typecheck
+clean, delegate-display regression green, CI runs the new fixture in the
+native battery on every pinned host.
