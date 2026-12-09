@@ -252,9 +252,14 @@ export default { id: "fusion-load-probe", async setup(ctx) {
 	await writeFile(join(legacyProject, "opencode.json"), `${JSON.stringify({ plugins: ["../node_modules/fusion-opencode"] }, null, 2)}\n`);
 	const legacy = await boot(legacyProject);
 	let legacyAgents = [];
+	// Row-2 lesson (contract matrix): contributions land asynchronously, so
+	// "the fusion agent exists" is not the settled state — on some hosts the
+	// plugin's contribution appears before the markdown override wins. Poll
+	// until the legacy definition actually holds the agent; the bound expiring
+	// fails the check below loudly with what was actually seen.
 	for (let i = 0; i < 120; i++) {
 		legacyAgents = legacy.listOf(await legacy.get("/api/agent"));
-		if (legacyAgents.some((agent) => agent?.id === "fusion")) break;
+		if (legacyAgents.some((agent) => agent?.id === "fusion" && agent?.system === staleSystem)) break;
 		await new Promise((resolve) => setTimeout(resolve, 600));
 	}
 	const legacyFusion = legacyAgents.find((agent) => agent?.id === "fusion");
