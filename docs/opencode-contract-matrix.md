@@ -278,3 +278,43 @@ the variant prompt for a variant model, the applied command text
 capability probe so older matrix legs assert the degradation (no
 registration, no dialog, no crash) instead of the full flow. CI runs it in
 the native battery on every pinned host.
+
+## Picker follow-up: both roles and the auto-open (2026-12-09)
+
+Operator feedback after v0.1.7: `/fusion-config` answering with a text
+wall is the wrong default, and the supervisor looked unconfigurable. Both
+fixed, with one correction to the earlier row: the host DOES expose a
+session model switch (`ctx.session.switchModel` /
+`client.session.switchModel` — `SessionSwitchModel {sessionID, model:
+ModelRef}`), so the supervisor is configurable by Fusion after all; the
+v0.1.7 "display-only" statement was a missed surface, corrected in the
+docs. The picker is now role-aware — Supervisor (session model switch)
+and Executor & scout (the /fusion-config command) — and
+`/fusion-config supervisor <provider>/<model> [variant]` is the text
+equivalent, with the no-argument status text showing both roles
+(`Supervisor: …`, `Saved executor preference: …`).
+
+`/fusion-config` with no arguments now opens the picker in the TUI: the
+command still publishes its status text (the serve/API contract is
+unchanged), and the TUI plugin watches for a NEW status-shaped output and
+opens the dialog. One host behavior was discovered live and shapes the
+design: the host re-invokes the slot's render on store changes, which
+disposes and re-creates render-scope Solid effects — a watcher mounted in
+the render re-baselines past the very output that should trigger. The
+watcher therefore lives at PLUGIN-SETUP scope (proven reactive there by a
+probe effect): it observes every session's config outputs, keeps a
+per-session baseline, and opens the dialog only for the session this
+window is viewing. A driver setup that blocks its own return would keep
+the session view (and the slot render) from ever mounting — the fixture
+now drives its scripted sequence detached so plugin loading completes.
+
+Verification: the TUI fixture drives the full six-dialog sequence —
+keymap dispatch → role → model → variant → /fusion-config apply → toast,
+then a fresh status output auto-opens → role → model → variant →
+switchModel → toast — with the supervisor dialog's current marker from
+the session's model reference and the switch payload split on the first
+slash; the server-side supervisor subcommand and the role-aware status
+text are unit-covered (the status text parse accepts both the old and new
+`Saved [executor ]preference:` spellings, since sessions upgraded
+mid-flight carry old outputs in their inboxes). Full suite 673 pass /
+0 fail, typecheck clean.

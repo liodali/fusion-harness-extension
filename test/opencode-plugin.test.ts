@@ -25,7 +25,7 @@ function memoryStorage() {
 	const values = new Map<string, unknown>();
 	return { get: async (key: string) => values.get(key), set: async (key: string, value: unknown) => { values.set(key, structuredClone(value)); }, remove: async (key: string) => { values.delete(key); } };
 }
-type TestContext = Omit<Parameters<typeof plugin.setup>[0], "storage" | "session"> & { session: Omit<Parameters<typeof plugin.setup>[0]["session"], "get"> & Partial<Pick<Parameters<typeof plugin.setup>[0]["session"], "get">> };
+type TestContext = Omit<Parameters<typeof plugin.setup>[0], "storage" | "session"> & { session: Omit<Parameters<typeof plugin.setup>[0]["session"], "get"> & Partial<Pick<Parameters<typeof plugin.setup>[0]["session"], "get">> & { get?: (input: { sessionID: string }) => Promise<{ id: string; model?: { providerID: string; id: string; variant?: string } }>; switchModel?: (input: { sessionID: string; model: { providerID: string; id: string; variant?: string } }) => Promise<void> } };
 const ownershipFixtures = new WeakMap<object, { root: string; close?: () => void }>();
 const fixtureCleanup: { root: string; close?: () => void }[] = [];
 afterEach(async () => { for (const fixture of fixtureCleanup.splice(0)) { fixture.close?.(); await rm(fixture.root, { recursive: true, force: true }); } });
@@ -2616,7 +2616,7 @@ describe("/fusion-config command", () => {
 		expect(published).toHaveLength(2);
 		for (const entry of published) {
 			expect(entry.description).toBe(`Fusion config\n${entry.text}`);
-			expect(entry.text).toContain("Saved preference: none.");
+			expect(entry.text).toContain("Saved executor preference: none.");
 			expect(entry.text).toContain("no run in this session");
 			expect(entry.text).toContain("/fusion-config <provider>/<model> [variant]");
 			expect(entry.text).toContain("executor and the scout share the chosen model");
@@ -2648,7 +2648,7 @@ describe("/fusion-config command", () => {
 		expect(published.at(-1)!.text).toContain("The scout uses its run's executor model");
 		// The preference persisted: a fresh look shows it saved.
 		await config.execute({ sessionID: "one", prompt: { text: "" } });
-		expect(published.at(-1)!.text).toContain("Saved preference: prov/org/slash-model#low.");
+		expect(published.at(-1)!.text).toContain("Saved executor preference: prov/org/slash-model#low.");
 		// Model IDs containing slashes parse on the first slash and reach the catalog.
 		await config.execute({ sessionID: "one", prompt: { text: "prov/org/slash-model" } });
 		expect(published.at(-1)!.text).toContain("prov/org/slash-model");
@@ -2667,10 +2667,43 @@ describe("/fusion-config command", () => {
 		await expect(config.execute({ sessionID: "one", prompt: { text: "prov/small extra extra2" } })).rejects.toThrow("Too many arguments");
 		await expect(config.execute({ sessionID: "one", prompt: { text: "prov/other/one two three" } })).rejects.toThrow("Too many arguments");
 		await expect(config.execute({ sessionID: "one", prompt: { text: "/leading-slash" } })).rejects.toThrow("A model selection must be <provider>/<model>");
+		// Supervisor selections validate their own shape.
+		await expect(config.execute({ sessionID: "one", prompt: { text: "supervisor" } })).rejects.toThrow("A supervisor selection must be <provider>/<model> [variant].");
 		// Nothing was persisted by the failed attempts.
 		await config.execute({ sessionID: "one", prompt: { text: "" } });
-		expect(published.at(-1)!.text).toContain("Saved preference: none.");
+		expect(published.at(-1)!.text).toContain("Saved executor preference: none.");
 		expect((await tools.get("fusion_status")!.execute({}, context("one"))).content).toBe("No Fusion run in this session.");
+	});
+
+	test("the supervisor selection switches the session's own model and the status shows it", async () => {
+		const tools = new Map<string, Tool>();
+		const commands: CommandDefinition[] = [];
+		const published: { text: string }[] = [];
+		const switched: unknown[] = [];
+		let sessionModel: { providerID: string; id: string; variant?: string } | undefined;
+		await setupTest({
+			location: { directory: "/workspace" },
+			model: { list: async () => ({ data: catalogData() }) },
+			// The host's session surface: get returns the session's current
+			// model reference; switchModel switches it (capability-checked in
+			// the command — a host without switchModel gets the honest error).
+			session: { context: async () => [], hook: async () => {}, synthetic: async (input) => { published.push(input); }, get: async () => (sessionModel ? { id: "one", model: sessionModel } : { id: "one" }), switchModel: async (input: unknown) => { switched.push(input); sessionModel = (input as { model: typeof sessionModel }).model; } },
+			command: { list: async () => ({ data: [] }), transform: async (callback) => { await callback({ add: (command) => commands.push(command) }); } },
+			tool: { hook: async () => {}, list: async () => [{ id: "subagent", execute: async () => ({ output: { sessionID: "child", status: "completed", output: "done" } }) }], transform: async (callback) => { callback({ add: (tool) => tools.set(tool.name, tool) }); } },
+		}, memoryStorage());
+		const config = commands.find((command) => command.name === "fusion-config")!;
+		// The status shows the supervisor honestly before any switch.
+		await config.execute({ sessionID: "one", prompt: { text: "" } });
+		expect(published.at(-1)!.text).toContain("Supervisor: not set");
+		// An explicit supervisor selection switches the session's model.
+		await config.execute({ sessionID: "one", prompt: { text: "supervisor prov/org/slash-model low" } });
+		expect(switched).toEqual([{ sessionID: "one", model: { providerID: "prov", id: "org/slash-model", variant: "low" } }]);
+		expect(published.at(-1)!.text).toContain("Supervisor model set to prov/org/slash-model (variant low)");
+		// The status now reports the session's switched model, and the
+		// executor preference is untouched by the supervisor switch.
+		await config.execute({ sessionID: "one", prompt: { text: "" } });
+		expect(published.at(-1)!.text).toContain("Supervisor: prov/org/slash-model#low");
+		expect(published.at(-1)!.text).toContain("Saved executor preference: none.");
 	});
 
 	test("a failed preference write stays retryable and changes nothing", async () => {
@@ -2715,7 +2748,7 @@ describe("/fusion-config command", () => {
 		// The run keeps its own model; only the saved preference moved.
 		await config.execute({ sessionID: "one", prompt: { text: "" } });
 		const view = published.at(-1)!.text;
-		expect(view).toContain("Saved preference: prov/small.");
+		expect(view).toContain("Saved executor preference: prov/small.");
 		expect(view).toContain("Current run: other/big.");
 	});
 
@@ -2866,13 +2899,13 @@ describe("/fusion-doctor command", () => {
 		await doctor.execute({ sessionID: "one" });
 		const text = doctorText(published);
 		expect(published.at(-1)!.description).toBe(`Fusion doctor\n${text}`);
-		expect(text).toContain("Fusion doctor (opencode, fusion-harness-extension@0.1.7): 8 ok");
-		expect(text).toContain("Fusion fusion-harness-extension@0.1.7 | host v2.2.5 (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)");
+		expect(text).toContain("Fusion doctor (opencode, fusion-harness-extension@0.1.8): 8 ok");
+		expect(text).toContain("Fusion fusion-harness-extension@0.1.8 | host v2.2.5 (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)");
 		expect(text).toContain("ok — Mode: persistent mode off");
 		expect(text).toContain("ok — Tools:");
 		expect(text).toContain("ok — Agents: fusion, fusion-executor, fusion-scout available (plugin-contributed)");
 		expect(text).toContain("ok — Models: prov/glm-5 in the catalog");
-		expect(text).toContain("the supervisor's model stays OpenCode's own selector");
+		expect(text).toContain("the supervisor's model is the session's own and is switchable");
 		expect(text).toContain("ok — Backend: OpenCode native subagent available");
 		expect(text).toContain("worker abort available");
 		expect(text).toContain("ok — Ownership storage:");
@@ -2891,16 +2924,16 @@ describe("/fusion-doctor command", () => {
 		const { doctor, published } = await doctorHarness({ appVersion: "2.3.0", agentMode: "absent" });
 		await doctor.execute({ sessionID: "one" });
 		const text = doctorText(published);
-		expect(text).toContain("warn — Versions: Fusion fusion-harness-extension@0.1.7 | host 2.3.0 (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)");
+		expect(text).toContain("warn — Versions: Fusion fusion-harness-extension@0.1.8 | host 2.3.0 (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)");
 		expect(text).toContain("re-pinned and its surfaces reverified");
 		expect(text).toContain("docs/install.md");
 		const newer = await doctorHarness({ appVersion: "2.5.0", agentMode: "absent" });
 		await newer.doctor.execute({ sessionID: "one" });
-		expect(doctorText(newer.published)).toContain("warn — Versions: Fusion fusion-harness-extension@0.1.7 | host 2.5.0 (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)");
+		expect(doctorText(newer.published)).toContain("warn — Versions: Fusion fusion-harness-extension@0.1.8 | host 2.5.0 (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)");
 		for (const accepted of ["2.4.1", "2.4.2"]) {
 			const host = await doctorHarness({ appVersion: accepted, agentMode: "absent" });
 			await host.doctor.execute({ sessionID: "one" });
-			expect(doctorText(host.published)).toContain(`ok — Versions: Fusion fusion-harness-extension@0.1.7 | host ${accepted} (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)`);
+			expect(doctorText(host.published)).toContain(`ok — Versions: Fusion fusion-harness-extension@0.1.8 | host ${accepted} (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)`);
 		}
 	});
 
