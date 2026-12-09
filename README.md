@@ -40,11 +40,11 @@ flowchart LR
 
 ### OpenCode quick start
 
-For Fusion **0.1.7+**, use a live-accepted OpenCode host — **2.2.3–2.2.5** or
+For Fusion **0.1.8+**, use a live-accepted OpenCode host — **2.2.3–2.2.5** or
 **2.4.1–2.4.2** — and Bun for native Git installation:
 
 ```sh
-opencode plugin add 'github:liodali/fusion-harness-extension#v0.1.7'
+opencode plugin add 'github:liodali/fusion-harness-extension#v0.1.8'
 ```
 
 Restart OpenCode, then use `/fusion-config` and `/fusion-run <task>`. The
@@ -65,7 +65,7 @@ replacing the tarball path with your download:
 
 ```sh
 cd /path/to/your/project
-bun add /path/to/fusion-opencode-0.1.7.tgz
+bun add /path/to/fusion-opencode-0.1.8.tgz
 ```
 
 Then add the plugin to your project's `opencode.json(c)`. **Append to the
@@ -107,10 +107,12 @@ copy. Configure your provider credentials through OpenCode, then try:
 reviews its work. `/fusion-config` shows or sets the executor and scout model
 (`list [filter]` for catalog choices, `<provider>/<model> [variant]` to select —
 validated against the host catalog, split on the first slash so model IDs with
-slashes work, saved across restarts). The supervisor's own model stays
-OpenCode's native selector — the TUI picker (`/fusion-models`, also in the
-command palette) displays it and selects the executor/scout model from the
-host catalog, variants included, applying the pick through `/fusion-config`
+slashes work, saved across restarts). The supervisor's model is the
+session's own — the TUI picker (`/fusion-config` with no arguments, or
+`/fusion-models`, also in the command palette) offers BOTH roles, selects
+from the host catalog with variants included, and switches the supervisor
+through the host's session model switch while the executor/scout pick
+applies through `/fusion-config`
 with the same validation. OpenCode uses `/fusion-mode` (no arguments shows
 the current mode) and `/fusion-mode on` / `/fusion-mode off` for persistent
 mode, which `/fusion-status` also reports. After an interruption, use

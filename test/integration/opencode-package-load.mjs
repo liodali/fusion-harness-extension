@@ -217,7 +217,7 @@ export default { id: "fusion-load-probe", async setup(ctx) {
 	const status = await first.command("fusion-status", "", "Fusion status");
 	check("fusion-status executes and delivers its report", !!status.text, status);
 	const showBefore = await first.command("fusion-config", "", "Fusion config");
-	check("fusion-config with no arguments shows the saved preference", showBefore.text?.includes("Saved preference: none.") ?? false, showBefore.text?.slice(0, 200));
+	check("fusion-config with no arguments shows the saved executor preference", showBefore.text?.includes("Saved executor preference: none.") ?? false, showBefore.text?.slice(0, 200));
 	check("fusion-config with no arguments documents its syntax", showBefore.text?.includes("/fusion-config <provider>/<model> [variant]") ?? false);
 	const listed = await first.command("fusion-config", "list", "Fusion config models");
 	check("fusion-config list delivers catalog lines", /-\s+\S+\/\S+/.test(listed.text ?? ""), (listed.text ?? "").slice(0, 200));
@@ -226,14 +226,14 @@ export default { id: "fusion-load-probe", async setup(ctx) {
 		const set = await first.command("fusion-config", probe.catalogModel, "Fusion config");
 		check("fusion-config sets a catalog model", set.text?.includes(`configured for this run: ${probe.catalogModel}`) ?? false, set.text?.slice(0, 300));
 		const showAfter = await first.command("fusion-config", "", "Fusion config");
-		check("the saved preference is visible immediately", showAfter.text?.includes(`Saved preference: ${probe.catalogModel}`) ?? false, showAfter.text?.slice(0, 200));
+		check("the saved preference is visible immediately", showAfter.text?.includes(`Saved executor preference: ${probe.catalogModel}`) ?? false, showAfter.text?.slice(0, 200));
 		// 8. Persistence across a server restart: the preference lives in plugin
 		// storage, so a fresh process must still report it.
 		first.child.kill("SIGKILL");
 		await new Promise((resolve) => setTimeout(resolve, 1500));
 		const second = await boot(project);
 		const showRestarted = await second.command("fusion-config", "", "Fusion config");
-		check("the saved preference survives a server restart", showRestarted.text?.includes(`Saved preference: ${probe.catalogModel}`) ?? false, showRestarted.text?.slice(0, 200));
+		check("the saved preference survives a server restart", showRestarted.text?.includes(`Saved executor preference: ${probe.catalogModel}`) ?? false, showRestarted.text?.slice(0, 200));
 	} else {
 		// Anonymous or credentialess hosts can expose an empty catalog; the set
 		// and persistence checks need one real choice. The skip is explicit in

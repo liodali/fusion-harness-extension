@@ -77,10 +77,10 @@ the host; the ownership registry is shared across harnesses (below).
 
 ## Installing for OpenCode
 
-### Native Git install (Fusion 0.1.7+, live-accepted OpenCode hosts)
+### Native Git install (Fusion 0.1.8+, live-accepted OpenCode hosts)
 
 ```sh
-opencode plugin add 'github:liodali/fusion-harness-extension#v0.1.7'
+opencode plugin add 'github:liodali/fusion-harness-extension#v0.1.8'
 ```
 
 This installs into OpenCode's global plugin configuration. Restart OpenCode
@@ -88,7 +88,7 @@ in your workspace, then use `/fusion-config` and `/fusion-run <task>`.
 All three agents are registered automatically; no wrapper or Markdown copy
 is needed. Remove any previous Fusion wrapper before enabling the package.
 The referenced release tag must exist on GitHub. To use the development
-branch after these changes are pushed, replace `#v0.1.7` with `#main`.
+branch after these changes are pushed, replace `#v0.1.8` with `#main`.
 
 The Git package preserves its Pi default export and supplies OpenCode through
 `exports["./server"]`, which OpenCode v2.2.5 prefers over `exports["."]`.
@@ -253,18 +253,21 @@ preference across restarts, and applies it to the current run only while no
 executor/scout work has started (otherwise it is saved for the next run).
 Invalid input changes nothing.
 
-In the OpenCode **TUI**, `/fusion-models` (also in the command palette) opens
-an interactive picker for the same operation: it shows the supervisor's
-current model and the saved executor/scout preference in the dialog title,
-lists the enabled host catalog grouped by provider with the current selection
+In the OpenCode **TUI**, `/fusion-config` with no arguments opens an
+interactive picker — `/fusion-models` (also in the command palette) opens
+it directly. The picker is role-aware: it first offers **Supervisor** and
+**Executor & scout** with both roles' current values, then lists the
+enabled host catalog grouped by provider with the current selection
 marked, prompts for a variant when the chosen model declares them, and
-applies the pick through `/fusion-config` so the same catalog validation and
-persistence stay authoritative — the confirmation toast quotes the command's
-own output, including validation failures. The supervisor's model is
-displayed only: OpenCode's native model picker owns that choice (the public
-client API exposes no session-model setter), so Fusion never pretends to
-configure it. Hosts without the plugin dialog surface register nothing and
-keep the text commands above.
+applies the pick through one authoritative path per role — the supervisor
+through the host's session model switch
+(`/fusion-config supervisor <provider>/<model> [variant]` is the text
+equivalent), the executor and scout through `/fusion-config` — so catalog
+validation and persistence stay server-side and the confirmation toast
+quotes the command's own output, including validation failures. The
+no-argument status text shows both roles too (`Supervisor: …` and
+`Saved executor preference: …`). Hosts without the plugin dialog surface
+register nothing and keep the text commands above.
 
 On Pi, `fusion-config` is the equivalent
 command and accepts the same non-interactive paths, so you are never forced
@@ -277,8 +280,8 @@ model IDs containing slashes work; thinking must be one of the model's
 supported levels, otherwise the role's default is used; tier rules from the
 recent cohort are enforced). `/fusion-config select` runs the original
 interactive dialog chain. The executor and the scout share the chosen
-model; the supervisor's model stays the host's own selector unless set
-explicitly.
+model; the supervisor's model is the host session's own selection unless
+set explicitly.
 
 ### Fusion mode on/off (`/fusion-mode [on | off]`)
 

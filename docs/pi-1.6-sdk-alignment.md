@@ -1,13 +1,14 @@
 # Pi SDK 1.6.0 / OpenCode plugin SDK alignment (2.3.2 → 2.4.1)
 
-Status: **complete for v0.1.7** (2026-12-08). The installed-package parity
+Status: **complete for v0.1.8** (2026-12-09). The installed-package parity
 gate passed on the pinned OpenCode **2.4.1** host and on the operator's
 installed CLI, and Pi parity passed on 1.6.0; the supported-host
 declaration is final: **OpenCode v2.2.3 – v2.2.5 and v2.4.1 – v2.4.2**
 (2.3.x stays model-free accepted only). v0.1.6 shipped the P2 settlement
-follow-up; v0.1.7 adds the interactive `/fusion-models` TUI picker. The
-historical 2.3 serve-mode failure remains recorded in plan C6; the full
-evidence trail is below.
+follow-up; v0.1.7 added the interactive `/fusion-models` TUI picker;
+v0.1.8 makes the picker role-aware (supervisor included) and auto-opens
+it from `/fusion-config`. The historical 2.3 serve-mode failure remains
+recorded in plan C6; the full evidence trail is below.
 
 Six items, each with its verification:
 
@@ -503,3 +504,46 @@ untouched by this release — the only server-side change is one
 stands for v0.1.7's run behavior. Full suite 669 pass / 0 fail, typecheck
 clean, delegate-display regression green, CI runs the new fixture in the
 native battery on every pinned host.
+
+### v0.1.8: role-aware configuration UX (2026-12-09)
+
+Operator feedback on v0.1.7's picker: `/fusion-config` answering with a
+text wall is the wrong default, and the supervisor looked unconfigurable.
+Both addressed, plus one correction: the host DOES expose a session model
+switch (`client.session.switchModel` / `ctx.session.switchModel`), so the
+v0.1.7 "display-only supervisor" statement was a missed surface. The
+picker is now role-aware — Supervisor (switched through the host's
+session model switch; `/fusion-config supervisor <provider>/<model>
+[variant]` is the text equivalent) and Executor & scout (applied through
+`/fusion-config`) — and `/fusion-config` with no arguments auto-opens the
+picker in the TUI while keeping its published status text as the
+serve/API contract. The status text now shows both roles (`Supervisor: …`
+and `Saved executor preference: …`), and its inbox parse accepts both the
+old and new preference spellings, since sessions upgraded mid-flight
+carry old outputs in their inboxes.
+
+One host behavior was discovered live and is recorded in the contract
+matrix: the host re-invokes the slot's render on store changes, which
+disposes and re-creates render-scope Solid effects — a render-mounted
+watcher re-baselines past the very output that should trigger. The
+auto-open watcher therefore lives at plugin-setup scope (proven reactive
+there by a probe effect), observing every session's config outputs with a
+per-session baseline and opening only for the session this window views.
+The fixture also drives its scripted sequence detached: a driver setup
+that blocks its own return keeps the session view — and the slot render —
+from ever mounting.
+
+Artifacts: `fusion-opencode-0.1.8.tgz` SHA256
+`042a2ddb8dfd9c9c0c53abbd5337b706a376ef484d7782ed2b5bb8ce0f9165ba`,
+`fusion-harness-extension-0.1.8.tgz` SHA256
+`552104dd631ea1627b752f8446f820b5acc8a26b128e5286cf669d43d6593ab4`.
+Verification: the TUI fixture drives the full six-dialog sequence on the
+installed 2.4.4 host and against the packed tarball (keymap dispatch →
+role → model → variant → apply → toast, then a fresh status output
+auto-opens → role → model → variant → switchModel → toast), with the
+supervisor dialog's current marker from the session's model reference;
+the supervisor subcommand, the role-aware status text, and the pure
+role/payload/detector logic are unit-covered. Full suite 673 pass /
+0 fail, typecheck clean, smoke/delegate-display/package-load/
+clean-install/consumer-install green on the artifact. The run/settlement
+paths are untouched, so the standing live parity evidence applies.

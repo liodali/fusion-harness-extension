@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { createElement, insert, spread, type JSX } from "@opentui/solid";
 import type { Plugin } from "@opencode/plugin/tui";
 import { actionLabel, elapsedLabel, formatWaitBadge, latestDelegateActivity } from "./activity-view.ts";
-import { confirmationLine, configSelectionText, currentExecutorModel, formatSelection, modelValue, pickerOptions, pickerTitle, supervisorLabel, variantChoices, type PickerModel } from "./model-picker.ts";
+import { confirmationLine, configSelectionText, currentExecutorModel, formatSelection, modelValue, pickerOptions, pickerTitle, roleOptions, statusRequest, supervisorLabel, supervisorModelPayload, variantChoices, type PickerModel } from "./model-picker.ts";
 
 /** Explicit host render primitives avoid runtime JSX imports that fail when
  * a plugin is installed under node_modules without its own UI dependencies. */
@@ -67,39 +67,73 @@ export default {
 } satisfies Plugin.Definition;
 
 /** The interactive model picker (`/fusion-models`, also in the command
- * palette). The dialog and keymap surfaces are newer than the slot this
- * plugin already consumes, so both are capability-checked: a host without
- * them keeps the text contract (`/fusion-config list` plus an explicit
- * selection) and nothing is registered. The supervisor's model is DISPLAYED
- * from the session's own model reference — OpenCode's model picker owns
- * that choice; Fusion configures the executor and scout, which share one
- * model. */
+ * palette; `/fusion-config` with no arguments opens it too). The dialog and
+ * keymap surfaces are newer than the slot this plugin already consumes, so
+ * both are capability-checked: a host without them keeps the text contract
+ * (`/fusion-config list` plus an explicit selection) and nothing is
+ * registered. BOTH roles are configurable: the supervisor through the
+ * host's session model switch, the executor and scout (which share one
+ * model) through the /fusion-config command. */
 function registerModelPicker(ctx: Plugin.Context): void {
 	if (typeof ctx.keymap?.layer !== "function" || typeof ctx.ui?.dialog?.select !== "function") return;
 	ctx.keymap.layer(() => ({
 		commands: [{
 			id: "fusion.models",
-			title: "Fusion: select the executor & scout model",
-			description: "Pick Fusion's worker model from the host catalog; shows the supervisor's current model.",
+			title: "Fusion: select models",
+			description: "Pick the supervisor's session model or Fusion's executor & scout model from the host catalog.",
 			palette: true,
 			slash: { name: "fusion-models" },
-			run: () => { void openModelPicker(ctx); },
+			run: () => {
+				const route = ctx.ui.router.current();
+				if (route?.type !== "session" || !route.sessionID) {
+					ctx.ui.toast.show({ title: "Fusion models", message: "Open a session first: the model configuration is per session.", variant: "info" });
+					return;
+				}
+				void openModelPicker(ctx, route.sessionID);
+			},
 		}],
 	}));
+	mountConfigWatcher(ctx);
 }
 
-/** One picker session: read the catalog and both roles' current values,
- * select a model (plus a variant when the model declares them), and apply
- * the selection through the /fusion-config command so the server's catalog
- * validation and persistence stay the single source of truth. */
-async function openModelPicker(ctx: Plugin.Context): Promise<void> {
+/** `/fusion-config` with no arguments publishes its status text and, in an
+ * interactive TUI with the dialog surface, that output also opens the
+ * picker — the command stays the text contract for serve/API contexts
+ * while the default interactive experience is the dialog. The watcher lives
+ * at PLUGIN-SETUP scope, NOT inside the slot render: the host re-invokes
+ * the render on store changes, which disposes and re-creates render-scope
+ * effects and would re-baseline them past the very output that should
+ * trigger (observed live). A setup-scope effect observes every session's
+ * config outputs; the baseline is per session, and the dialog only opens
+ * for the session this window is actually viewing. */
+function mountConfigWatcher(ctx: Plugin.Context): void {
+	const processed = new Map<string, string>();
+	const opening = new Set<string>();
+	createEffect(() => {
+		const sessions = ctx.data.session.list() ?? [];
+		for (const session of sessions) {
+			if (typeof session?.id !== "string" || !session.id) continue;
+			const entries = inboxConfigEntries(ctx, session.id);
+			const baseline = processed.get(session.id) ?? entries.find((entry) => entry.text.startsWith("Fusion executor model configuration."))?.id ?? "";
+			const request = statusRequest(entries, baseline || undefined);
+			processed.set(session.id, request ? request.id : baseline);
+			if (!request || opening.has(session.id)) continue;
+			const route = ctx.ui.router.current();
+			if (route?.type !== "session" || route.sessionID !== session.id) continue;
+			opening.add(session.id);
+			void openModelPicker(ctx, session.id).finally(() => { opening.delete(session.id); });
+		}
+	});
+}
+
+/** One picker session for a role: read the catalog and both roles' current
+ * values, select a model (plus a variant when the model declares them), and
+ * apply it through ONE authoritative path per role — the supervisor through
+ * the host's session model switch, the executor and scout through the
+ * /fusion-config command, so catalog validation and persistence stay
+ * server-side. */
+async function openModelPicker(ctx: Plugin.Context, sessionID: string): Promise<void> {
 	const notify = (message: string, variant: "info" | "success" | "warning" | "error") => ctx.ui.toast.show({ title: "Fusion models", message, variant });
-	const route = ctx.ui.router.current();
-	if (route?.type !== "session" || !route.sessionID) {
-		notify("Open a session first: the model configuration is per session.", "info");
-		return;
-	}
-	const sessionID = route.sessionID;
 	let catalog: PickerModel[];
 	try {
 		const listed = await ctx.client.model.list();
@@ -115,13 +149,24 @@ async function openModelPicker(ctx: Plugin.Context): Promise<void> {
 		notify("No enabled models in the host catalog. Configure credentials, then retry.", "warning");
 		return;
 	}
-	const before = inboxConfigEntries(ctx, sessionID)[0];
 	const executor = currentExecutorModel(inboxConfigEntries(ctx, sessionID).map((entry) => entry.text));
 	const supervisor = supervisorLabel(ctx.data.session.get(sessionID)?.model);
-	const picked = await ctx.ui.dialog.select({
+	const role = await ctx.ui.dialog.select({
 		title: pickerTitle(supervisor, executor ? formatSelection(executor) : undefined),
+		options: roleOptions(supervisor, executor ? formatSelection(executor) : undefined),
+	});
+	if (!role) return;
+	// The current-model marker, normalized across the two roles' shapes: the
+	// supervisor's ModelRef from the session, the executor's selection from
+	// the saved preference.
+	const current: { providerID: string; id: string; variant?: string } | undefined = role === "supervisor"
+		? ctx.data.session.get(sessionID)?.model
+		: executor ? { providerID: executor.provider, id: executor.modelId, ...(executor.variant ? { variant: executor.variant } : {}) } : undefined;
+	const currentModel = current ? modelValue(current.providerID, current.id) : undefined;
+	const picked = await ctx.ui.dialog.select({
+		title: role === "supervisor" ? "Supervisor model — switches this session's model" : "Executor & scout model",
 		options: pickerOptions(catalog),
-		current: executor ? modelValue(executor.provider, executor.modelId) : undefined,
+		current: currentModel,
 	});
 	if (!picked) return;
 	const model = catalog.find((entry) => modelValue(entry.providerID, entry.id) === picked);
@@ -130,11 +175,27 @@ async function openModelPicker(ctx: Plugin.Context): Promise<void> {
 		const chosen = await ctx.ui.dialog.select({
 			title: `Variant for ${picked}`,
 			options: variantChoices(model),
-			current: executor && modelValue(executor.provider, executor.modelId) === picked ? executor.variant ?? "" : "",
+			current: current && modelValue(current.providerID, current.id) === picked ? current.variant ?? "" : "",
 		});
 		if (chosen === undefined) return;
 		variant = chosen || undefined;
 	}
+	if (role === "supervisor") {
+		const payload = supervisorModelPayload(picked, variant);
+		if (!payload) {
+			notify(`The selection "${picked}" is not a valid provider/model reference.`, "error");
+			return;
+		}
+		try {
+			await ctx.client.session.switchModel({ sessionID, model: payload });
+		} catch (error) {
+			notify(`The supervisor model could not be switched: ${error instanceof Error ? error.message : String(error)}`, "error");
+			return;
+		}
+		notify(`Supervisor model set: ${picked}${variant ? ` (variant ${variant})` : ""}.`, "success");
+		return;
+	}
+	const before = inboxConfigEntries(ctx, sessionID)[0];
 	try {
 		await ctx.client.session.command({ sessionID, name: "fusion-config", text: configSelectionText(picked, variant) });
 	} catch (error) {

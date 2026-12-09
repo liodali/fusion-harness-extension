@@ -1920,18 +1920,27 @@ export default {
 		}
 		/** Presentation shared by the tool and the command. */
 		function formatConfiguredModel(result: { applied: "now" | "next-run"; appliedReason: string; config: WorkerModelConfig; metadata: Record<string, unknown> }): string {
-			return `Fusion executor model configured for ${result.applied === "now" ? "this run" : `the next run (${result.appliedReason})`}: ${result.config.provider}/${result.config.modelId}${result.config.variant ? ` (variant ${result.config.variant})` : ""}. The scout uses its run's executor model; the supervisor's model stays OpenCode's own selector. ${JSON.stringify(result.metadata)}`;
+			return `Fusion executor model configured for ${result.applied === "now" ? "this run" : `the next run (${result.appliedReason})`}: ${result.config.provider}/${result.config.modelId}${result.config.variant ? ` (variant ${result.config.variant})` : ""}. The scout uses its run's executor model; the supervisor's model is the session's own (/fusion-config supervisor <provider>/<model> [variant] switches it). ${JSON.stringify(result.metadata)}`;
 		}
 		/** Parse /fusion-config text per the published contract. The explicit
 		 * selection splits on the FIRST slash so model IDs containing slashes
-		 * still work; the variant is one optional whitespace-separated token. */
-		function parseConfigCommand(text: string): { action: "show" } | { action: "list"; filter?: string } | { action: "set"; provider: string; modelId: string; variant?: string } | { action: "error"; message: string } {
+		 * still work; the variant is one optional whitespace-separated token.
+		 * `supervisor <provider>/<model> [variant]` switches the session's own
+		 * model through the host's session model switch. */
+		function parseConfigCommand(text: string): { action: "show" } | { action: "list"; filter?: string } | { action: "set"; provider: string; modelId: string; variant?: string } | { action: "set-supervisor"; provider: string; modelId: string; variant?: string } | { action: "error"; message: string } {
 			const trimmed = text.trim();
 			if (!trimmed) return { action: "show" };
 			const tokens = trimmed.split(/\s+/);
 			if (tokens[0] === "list") {
 				const filter = tokens.slice(1).join(" ").trim();
 				return { action: "list", ...(filter ? { filter } : {}) };
+			}
+			if (tokens[0] === "supervisor") {
+				if (tokens.length === 1) return { action: "error", message: "A supervisor selection must be <provider>/<model> [variant]." };
+				const slash = tokens[1].indexOf("/");
+				if (slash <= 0 || slash >= tokens[1].length - 1) return { action: "error", message: "A model selection must be <provider>/<model>." };
+				if (tokens.length > 3) return { action: "error", message: "Too many arguments." };
+				return { action: "set-supervisor", provider: tokens[1].slice(0, slash), modelId: tokens[1].slice(slash + 1), ...(tokens[2] !== undefined ? { variant: tokens[2] } : {}) };
 			}
 			if (tokens.length > 2) return { action: "error", message: "Too many arguments." };
 			const slash = tokens[0].indexOf("/");
@@ -1956,25 +1965,41 @@ export default {
 				: `${matched.length} model${matched.length === 1 ? "" : "s"} ${needle ? `matching "${filter}"` : "available"}.`;
 			return `${header}\n${lines.join("\n")}`;
 		}
-		/** The no-argument view: saved preference, current run model, and the
-		 * command syntax. Read-only — it never creates a run or claims the
-		 * workspace, unlike an explicit selection. */
-		function configStatusText(sessionID: string): string {
+		/** The no-argument view: BOTH roles' current values, the command syntax,
+		 * and — in the TUI — the trigger for the interactive picker (the output
+		 * itself opens it there). Read-only: it never creates a run or claims
+		 * the workspace, unlike an explicit selection. */
+		async function configStatusText(sessionID: string): Promise<string> {
 			const format = (model: WorkerModelConfig | undefined) => model ? `${model.provider}/${model.modelId}${model.variant ? `#${model.variant}` : ""}` : undefined;
 			const run = runs.get(sessionID);
 			const visible = turnVisibility.get(sessionID);
+			let supervisor = "not observable on this host";
+			if (typeof ctx.session?.get === "function") {
+				try {
+					// The server-side SDK type narrows session.get's return to
+					// identity fields; the runtime value is the full
+					// SessionInfo and carries the session's model reference
+					// (pinned live through the serve API and the TUI's
+					// ctx.data.session.get — ModelRef {providerID, id, variant?}).
+					const info = (await ctx.session.get({ sessionID })) as { model?: { providerID: string; id: string; variant?: string } } | undefined;
+					supervisor = info?.model ? `${info.model.providerID}/${info.model.id}${info.model.variant ? `#${info.model.variant}` : ""}` : "not set";
+				} catch { /* the status line honestly reports what it can read */ }
+			}
 			return [
 				"Fusion executor model configuration.",
 				`Fusion mode: ${fusionMode ? "on" : "off"}.`,
 				visible ? `Last Fusion context hook: agent=${visible.agent}; tools=${visible.tools.join(", ") || "none"}.` : "Last Fusion context hook: no model turn observed in this session since plugin load.",
-				`Saved preference: ${format(preferredModel) ?? "none"}.`,
+				`Supervisor: ${supervisor} — the session's own model (/fusion-config supervisor <provider>/<model> [variant] switches it).`,
+				`Saved executor preference: ${format(preferredModel) ?? "none"}.`,
 				`Current run: ${run ? format(run.model) ?? "the host-configured model" : "no run in this session"}.`,
 				"Usage:",
-				"  /fusion-config <provider>/<model> [variant]",
+				"  /fusion-config — no arguments: this summary; opens the interactive picker in the TUI",
+				"  /fusion-config <provider>/<model> [variant] — the executor & scout model",
+				"  /fusion-config supervisor <provider>/<model> [variant] — the session's own model",
 				"  /fusion-config list [filter]",
 				"The selection splits on the first slash, so model IDs containing slashes work.",
-				"The executor and the scout share the chosen model; the supervisor's model stays OpenCode's own selector.",
-				"In the OpenCode TUI, /fusion-models (also in the command palette) opens an interactive catalog picker when the host provides the dialog surface.",
+				"The executor and the scout share the chosen model; the supervisor's model is the session's own model.",
+				"In the OpenCode TUI, /fusion-models (also in the command palette) opens the same picker directly.",
 			].join("\n");
 		}
 		/** Release settled Fusion resources for a session, or a settled workspace record left by another one. */
@@ -2278,7 +2303,7 @@ export default {
 					facts: modelFacts,
 					authProbe: "network",
 					authProbeDetail: "This host exposes no local credential validation to the plugin; checking a credential requires a network/model request.",
-					note: "the supervisor's model stays OpenCode's own selector; Fusion validates only the executor and scout model",
+					note: "the supervisor's model is the session's own and is switchable; Fusion validates only the executor and scout model against the catalog",
 				},
 				backend: {
 					configured: "OpenCode native subagent",
@@ -3127,9 +3152,20 @@ export default {
 					// active run required, and no model call — an explicit selection
 					// shares the serialized operation the fusion_configure tool uses.
 					const parsed = parseConfigCommand(args.prompt?.text ?? "");
-					if (parsed.action === "error") throw new Error(`${parsed.message} Usage: /fusion-config [list [filter] | <provider>/<model> [variant]]`);
-					if (parsed.action === "show") return await reportCommand(args.sessionID, "Fusion config", configStatusText(args.sessionID));
+					if (parsed.action === "error") throw new Error(`${parsed.message} Usage: /fusion-config [list [filter] | supervisor <provider>/<model> [variant] | <provider>/<model> [variant]]`);
+					if (parsed.action === "show") return await reportCommand(args.sessionID, "Fusion config", await configStatusText(args.sessionID));
 					if (parsed.action === "list") return await reportCommand(args.sessionID, "Fusion config models", await listCatalogModels(parsed.filter));
+					if (parsed.action === "set-supervisor") {
+						// The server-side SDK Context type narrows its session
+						// surface; the runtime domain includes switchModel
+						// (pinned live through the serve API — SessionSwitchModel
+						// {sessionID, model: ModelRef}). The capability check
+						// stays: hosts without it get the honest message.
+						const switchModel = (ctx.session as { switchModel?: (input: { sessionID: string; model: { providerID: string; id: string; variant?: string } }) => Promise<void> }).switchModel;
+						if (typeof switchModel !== "function") throw new Error("This OpenCode host does not expose a session model switch.");
+						await switchModel({ sessionID: args.sessionID, model: { providerID: parsed.provider, id: parsed.modelId, ...(parsed.variant ? { variant: parsed.variant } : {}) } });
+						return await reportCommand(args.sessionID, "Fusion config", `Supervisor model set to ${parsed.provider}/${parsed.modelId}${parsed.variant ? ` (variant ${parsed.variant})` : ""}. The supervisor is the session's own model; the executor and scout keep their configured model.`);
+					}
 					const result = await configureExecutorModel(args.sessionID, parsed);
 					return await reportCommand(args.sessionID, "Fusion config", formatConfiguredModel(result));
 				},

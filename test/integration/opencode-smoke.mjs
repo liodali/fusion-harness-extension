@@ -191,7 +191,7 @@ export default {
 	let configEntry = null;
 	for (let i = 0; i < 30 && !configEntry; i++) { configEntry = await inboxEntry("Fusion config"); if (!configEntry) await delay(200); }
 	assert.ok(configEntry, "fusion-config output was not delivered to the session inbox");
-	assert.ok(configEntry.payload.text.includes("Saved preference:"), `fusion-config show output was malformed: ${configEntry.payload.text}`);
+	assert.ok(configEntry.payload.text.includes("Saved executor preference:"), `fusion-config show output was malformed: ${configEntry.payload.text}`);
 	assert.ok(configEntry.payload.text.includes("/fusion-config <provider>/<model> [variant]"), "fusion-config show did not document its syntax");
 	await runCommand("fusion-config", "list");
 	let listEntry = null;
