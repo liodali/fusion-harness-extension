@@ -1,6 +1,7 @@
 .plan
 node_modules/
 *.lock
+!bun.lock
 *.md
 !docs/opencode-2.3-compatibility-plan.md
 !docs/opencode-contract-matrix.md

@@ -1,6 +1,6 @@
 # Pi SDK 1.6.0 / OpenCode plugin SDK alignment (2.3.2 → 2.4.1)
 
-Status: **complete for v0.1.9** (2026-12-09). The installed-package parity
+Status: **complete for v0.2.0** (2026-12-09). The installed-package parity
 gate passed on the pinned OpenCode **2.4.1** host and on the operator's
 installed CLI, and Pi parity passed on 1.6.0; the supported-host
 declaration is final: **OpenCode v2.2.3 – v2.2.5 and v2.4.1 – v2.4.2**
@@ -9,7 +9,8 @@ follow-up; v0.1.7 added the interactive `/fusion-models` TUI picker;
 v0.1.8 makes the picker role-aware (supervisor included) and auto-opens
 it from `/fusion-config`; v0.1.9 makes every foreign-owner refusal
 carry the guided recovery (a live stale-owner incident made the old
-dead-end refusal costly). The historical 2.3 serve-mode failure remains
+dead-end refusal costly); v0.2.0 adds the Claude Code sidecar host
+(slice 1 of the porting map). The historical 2.3 serve-mode failure remains
 recorded in plan C6; the full evidence trail is below.
 
 Six items, each with its verification:
@@ -583,3 +584,62 @@ delegate-display / model-picker / package-load green on the artifact (the
 installed host auto-updated to 2.5.0; all model-free fixtures pass on it
 and the supported-range warning remains by design). The run/settlement
 paths are untouched, so the standing live parity evidence applies.
+
+### v0.2.0: the Claude Code sidecar host, slice 1 (2026-12-09)
+
+The porting map's first target, built to its documented shape A: the
+supervisor is the Claude Code session; the executor and scout are Claude
+Code agent-definition files generated from the shared system prompts (the
+scout's read-only role is a hard tool allowlist); the protocol state,
+ownership registry, and guided recovery live in a sidecar MCP server
+(`src/mcp/protocol.ts` is a minimal in-repo stdio JSON-RPC implementation —
+zero new dependencies; `src/claudecode/service.ts` drives the shared
+FusionController with the Pi-style protocol sequence). The whole surface
+is workspace-local files Claude Code discovers natively, written by
+`bun src/claudecode/install.ts <workspace> [model]`: the project
+`.mcp.json` server entry (other servers preserved), the agent files, and
+seven slash commands — no plugin packaging needed for v1.
+
+Unit-pinned (17 new tests): the full start -> delegate -> reconcile ->
+reset loop over a real git workspace with the executor report parsed and
+its claimed files verified against the actual diff; the foreign-owner
+refusal both pre-seeded and discovered at claim time, carrying the
+v0.1.9 guided recovery verbatim with Claude host tool names; restart
+reattachment reissuing the SAME delegation identity through
+fusion_resume; stop settling as cancelled; configure validating the
+Anthropic tiers (haiku/sonnet/opus/full claude-* IDs, OpenAI names
+refused) and writing the agent files; the doctor reporting the shape-A
+backend and honest capabilities; the MCP protocol surface (initialize
+negotiation, tools/list, tools/call with isError semantics so refusals
+reach the model, notifications, unknown-method errors); and the
+workspace installer preserving existing .mcp.json servers.
+
+Artifacts: `fusion-opencode-0.2.0.tgz` SHA256
+`a67e996c03f87ab700b892425800926d6f2adc2e60f0292b69ac96bb15b145c5`,
+`fusion-harness-extension-0.2.0.tgz` SHA256
+`3b6aae832cf517aac1e1002bb28e861c1629fda351c822dc6ae3cc94bf3ab1d4`.
+Full suite 692 pass / 0 fail, typecheck clean; smoke, delegate-display,
+model-picker, and package-load green on the artifact. Open and honest:
+the live acceptance round on a real Claude Code host (the same gate
+OpenCode releases ship through), hook-based subagent observation, and
+usage observation remain open; the Codex port reuses this sidecar layer
+directly.
+
+### Infra: CI dependency resolution is now frozen (2026-12-09)
+
+The v0.2.0 PR exposed a latent CI weakness: bun.lock was never
+committed (.gitignore's *.lock), so every CI run re-resolved the full
+dependency world (1496 packages against the lockfile's 407) and passed
+only while the npm registry stayed internally consistent. On 2026-12-09
+an @aws-sdk family published versions declaring ranges
+(@aws-sdk/nested-clients ^3.998.7 and friends) with no matching
+registry versions, and every fresh resolution started failing - the
+repo's own lockfile remained healthy throughout (frozen install: 420
+installs across 407 packages, no changes). Fix: bun.lock is committed
+(.gitignore keeps *.lock but carves out !bun.lock, the same
+tracked-exception style the docs use) and both CI install steps run
+`bun install --frozen-lockfile`, so resolution is deterministic and a
+lockfile/registry mismatch fails loudly at the install step instead of
+re-resolving silently. This is the same pinning discipline the host
+ranges and model cohorts already follow, applied to the build's own
+dependency tree.

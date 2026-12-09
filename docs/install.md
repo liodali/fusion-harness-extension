@@ -75,12 +75,60 @@ Registration surface a Pi host sees — tools: `fusion_delegate`,
 Run state is written under the Pi agent directory (`fusion/runs`), scoped to
 the host; the ownership registry is shared across harnesses (below).
 
-## Installing for OpenCode
+## Installing for Claude Code
 
-### Native Git install (Fusion 0.1.9+, live-accepted OpenCode hosts)
+Fusion's Claude Code surface (v0.2.0, slice 1) is a **sidecar MCP server**
+plus workspace-local files Claude Code discovers natively — no plugin
+marketplace needed. One install command writes everything:
 
 ```sh
-opencode plugin add 'github:liodali/fusion-harness-extension#v0.1.9'
+bun src/claudecode/install.ts <workspace> [model]
+# model: haiku (fast) | sonnet (default) | opus | a full claude-* ID
+```
+
+It writes, idempotently, into the target workspace:
+
+| File | Purpose |
+| --- | --- |
+| `.mcp.json` | the project MCP server entry launching the sidecar (`bun …/src/claudecode/main.ts`, run with the workspace as its directory). Existing servers are preserved. |
+| `.claude/agents/fusion-executor.md`, `.claude/agents/fusion-scout.md` | the executor and scout agent definitions — the shared Fusion system prompts, with the configured model in the frontmatter. The scout's tool allowlist (`Read, Grep, Glob, WebFetch, WebSearch`) makes its read-only role enforced, not advisory. |
+| `.claude/commands/fusion-run.md` … `fusion-clean.md` | the slash commands (`/fusion-run`, `/fusion-status`, `/fusion-doctor`, `/fusion-config`, `/fusion-resume`, `/fusion-stop`, `/fusion-clean`), each a one-line instruction to call the corresponding MCP tool and relay its output verbatim. |
+
+Restart your Claude Code session in the workspace and **approve the project
+MCP server when prompted** (Claude Code always asks for project-scoped
+servers). `/fusion-doctor` verifies the sidecar; `/fusion-run <task>`
+starts a run and returns the supervisor protocol to follow.
+
+How the port works, and what it honestly cannot do (also in
+`docs/porting-map-claude-codex.md`):
+
+- **Shape A delegation**: `fusion_delegate` returns a delegation package —
+  you relay its delegation text to the `fusion-executor` subagent (Claude
+  Code's native delegation), and call `fusion_reconcile` with the
+  subagent's final message verbatim. The sidecar parses the report block
+  and verifies claimed files against the real workspace diff.
+- **The whole recovery machinery is shared**: the ownership registry
+  (crash-surviving, cross-harness — an OpenCode or Pi run that still owns
+  the workspace refuses `fusion_start` with the same guided recovery and
+  resolve command), retained-request restart (a restarted session
+  reissues the SAME delegation identity through `fusion_resume`, never
+  new work), and `fusion_reset` releasing settled ownership.
+- **Capabilities are reported as they are**: settlement proof is the
+  supervisor-relayed report (no structured native notification), usage is
+  not observed (no token or cost figures are claimed), the supervisor's
+  model is the Claude Code session's own selection. `fusion_doctor`
+  repeats all of this.
+- Deferred to later slices: hook-based subagent observation
+  (SubagentStart/SubagentStop), a marketplace/plugin package, and a live
+  acceptance round on a real Claude Code host (the same gate OpenCode
+  releases ship through).
+
+## Installing for OpenCode
+
+### Native Git install (Fusion 0.2.0+, live-accepted OpenCode hosts)
+
+```sh
+opencode plugin add 'github:liodali/fusion-harness-extension#v0.2.0'
 ```
 
 This installs into OpenCode's global plugin configuration. Restart OpenCode
@@ -88,7 +136,7 @@ in your workspace, then use `/fusion-config` and `/fusion-run <task>`.
 All three agents are registered automatically; no wrapper or Markdown copy
 is needed. Remove any previous Fusion wrapper before enabling the package.
 The referenced release tag must exist on GitHub. To use the development
-branch after these changes are pushed, replace `#v0.1.9` with `#main`.
+branch after these changes are pushed, replace `#v0.2.0` with `#main`.
 
 The Git package preserves its Pi default export and supplies OpenCode through
 `exports["./server"]`, which OpenCode v2.2.5 prefers over `exports["."]`.

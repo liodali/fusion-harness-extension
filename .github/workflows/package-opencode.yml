@@ -33,7 +33,7 @@ jobs:
         with:
           bun-version: '1.4.4'
       - name: Install development dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
       - name: Check package boundaries and syntax
         run: |
           bun test
@@ -80,7 +80,7 @@ jobs:
         with:
           bun-version: '1.4.4'
       - name: Install development dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
       - name: Install the pinned OpenCode host
         run: npm install -g "@opencode/cli@${OPENCODE_CLI_VERSION}"
       - name: Download the packed plugin artifacts
