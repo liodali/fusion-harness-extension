@@ -1,13 +1,15 @@
 # Pi SDK 1.6.0 / OpenCode plugin SDK alignment (2.3.2 → 2.4.1)
 
-Status: **complete for v0.1.8** (2026-12-09). The installed-package parity
+Status: **complete for v0.1.9** (2026-12-09). The installed-package parity
 gate passed on the pinned OpenCode **2.4.1** host and on the operator's
 installed CLI, and Pi parity passed on 1.6.0; the supported-host
 declaration is final: **OpenCode v2.2.3 – v2.2.5 and v2.4.1 – v2.4.2**
 (2.3.x stays model-free accepted only). v0.1.6 shipped the P2 settlement
 follow-up; v0.1.7 added the interactive `/fusion-models` TUI picker;
 v0.1.8 makes the picker role-aware (supervisor included) and auto-opens
-it from `/fusion-config`. The historical 2.3 serve-mode failure remains
+it from `/fusion-config`; v0.1.9 makes every foreign-owner refusal
+carry the guided recovery (a live stale-owner incident made the old
+dead-end refusal costly). The historical 2.3 serve-mode failure remains
 recorded in plan C6; the full evidence trail is below.
 
 Six items, each with its verification:
@@ -546,4 +548,38 @@ the supervisor subcommand, the role-aware status text, and the pure
 role/payload/detector logic are unit-covered. Full suite 673 pass /
 0 fail, typecheck clean, smoke/delegate-display/package-load/
 clean-install/consumer-install green on the artifact. The run/settlement
+paths are untouched, so the standing live parity evidence applies.
+
+### v0.1.9: actionable stale-owner refusals (2026-12-09)
+
+A live incident (a Nov-3 run in the operator's `s3_client_dart` workspace
+whose owning session died) exposed a UX dead end: every new window
+resurrected the retained lease at plugin setup, `fusion_start` refused
+with "finish and reset that run first" — unreachable, since
+`fusion_reset` refuses foreign owners and the owning session was closed —
+and the operator resolve CLI was blocked by the resurrected daemon's
+coordinator gate. After the operator confirmed no Fusion work was running
+and the daemon was restarted, the resolve CLI settled the record and the
+workspace started clean; the diagnosis evidence (owner row, held gate FD,
+hot journal, coordinator refusal) is recorded in the contract matrix.
+
+Fix: every foreign-owner refusal now carries the guided recovery — owning
+run and session IDs, the retained pending action, the two resolutions
+(reopen the owning session, or the exact POSIX-quoted resolve command),
+and the pointer to /fusion-status and /fusion-doctor. The registry's own
+refusals carry the record identity; the coordination refusal names the
+resurrected-daemon case; the shared recovery line says to reopen the
+owning session first if it is closed; Pi's claim refusal carries the same
+guided recovery. Two unit tests reproduce the incident exactly (seeded
+dead-session record reattached at setup; seeded cross-harness record
+blocking the claim).
+
+Artifacts: `fusion-opencode-0.1.9.tgz` SHA256
+`3281f10eb6e9afcfa7b532e82f4fcb1b65f93e181b573a639b5fb2e3c8efea78`,
+`fusion-harness-extension-0.1.9.tgz` SHA256
+`921d37a7d8519800b9d1471ba2cb5dc4b09f6b35d0383f482152e0f1064a0793`.
+Verification: full suite 675 pass / 0 fail, typecheck clean, smoke /
+delegate-display / model-picker / package-load green on the artifact (the
+installed host auto-updated to 2.5.0; all model-free fixtures pass on it
+and the supported-range warning remains by design). The run/settlement
 paths are untouched, so the standing live parity evidence applies.

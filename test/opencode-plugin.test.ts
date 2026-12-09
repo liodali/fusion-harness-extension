@@ -2427,6 +2427,65 @@ test("shared settlement failure preserves the exact result and blocks another su
 	} finally { host?.close(); await rm(root, { recursive: true, force: true }); }
 });
 
+test("a foreign owner's start refusal carries the guided recovery, not a dead end", async () => {
+	const root = await mkdtemp(join(tmpdir(), "fusion-foreign-refusal-"));
+	const registry = await openWorkspaceRegistry(root);
+	let host: { close(): void } | undefined;
+	try {
+		// A closed session's pending run still owns the workspace; a new
+		// daemon resurrects it at setup, and a new session's start must be
+		// refused with the owning facts and the exact resolution.
+		const foreign = readRunManifest({ version: 2, runId: "run-foreign", owner: { harness: "opencode", supervisorId: "ses_old", workspace: root },
+			state: { runActive: true, executed: false, delegating: false, finalFixUsed: false, resumePending: false, revisions: 0, scoutCalls: 1, settleNudges: 0, phase: "failed" },
+			worker: { owner: { harness: "opencode", supervisorId: "ses_old", workspace: root }, runtime: "native-subagent", id: "child-old" },
+			capabilities: { transcriptReopen: true, activeTurnReattach: false, durableExecution: false, idempotentSubmission: false, readOnlyScout: true, exactScoutToolLimit: true, workerAbort: true, workerEvents: true },
+			recovery: "pending", pending: { action: "execute", requestId: "Fusion execute req-1" } }, { harness: "opencode", workspace: root });
+		(await registry.claim(foreign)).close();
+		const tools = new Map<string, Tool>();
+		host = await plugin.setup({ location: { directory: root }, storage: memoryStorage(), session: { context: async () => [], hook: async () => {},
+			get: async ({ sessionID }) => ({ id: sessionID, parentID: sessionID === "child-old" ? "ses_old" : sessionID.startsWith("child") ? "one" : undefined, location: { directory: root } }) }, tool: {
+			hook: async () => {}, list: async () => [{ id: "subagent", execute: async () => ({ output: { sessionID: "child", status: "completed", output: "report" } }) }],
+			transform: async (callback) => { callback({ add: (tool) => tools.set(tool.name, tool) }); },
+		} }, { ownershipRoot: root, canonicalize: async (path) => path });
+		const refusal = await tools.get("fusion_start")!.execute({ task: "Task" }, context("ses_new")).then(() => "", (error: Error) => error.message);
+		expect(refusal).toContain("Another Fusion session owns this workspace (run run-foreign, owner opencode:ses_old, pending execute)");
+		expect(refusal).toContain("reopening or resuming that session first if it is closed");
+		expect(refusal).toContain("resolve.ts");
+		expect(refusal).toContain("run-foreign");
+		expect(refusal).toContain("Fusion execute req-1");
+		expect(refusal).toContain("--confirm-stopped");
+		expect(refusal).toContain("/fusion-status");
+		const delegated = await tools.get("fusion_delegate")!.execute({ action: "execute", brief: "work" }, context("ses_new")).then(() => "", (error: Error) => error.message);
+		expect(delegated).toContain("run-foreign");
+		expect(delegated).toContain("--confirm-stopped");
+	} finally { host?.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test("a cross-harness owner blocking the claim carries the guided recovery", async () => {
+	const root = await mkdtemp(join(tmpdir(), "fusion-cross-owner-"));
+	const registry = await openWorkspaceRegistry(root);
+	let host: { close(): void } | undefined;
+	try {
+		const foreign = readRunManifest({ version: 2, runId: "run-pi", owner: { harness: "pi", supervisorId: "pi-sup", workspace: root },
+			state: { runActive: true, executed: false, delegating: false, finalFixUsed: false, resumePending: false, revisions: 0, scoutCalls: 0, settleNudges: 0, phase: "executing" },
+			capabilities: { transcriptReopen: true, activeTurnReattach: false, durableExecution: false, idempotentSubmission: false, readOnlyScout: true, exactScoutToolLimit: true, workerAbort: true, workerEvents: true },
+			recovery: "pending", pending: { action: "execute", requestId: "Fusion execute req-2" } }, { harness: "pi", workspace: root });
+		(await registry.claim(foreign)).close();
+		const tools = new Map<string, Tool>();
+		host = await plugin.setup({ location: { directory: root }, storage: memoryStorage(), session: { context: async () => [], hook: async () => {},
+			get: async ({ sessionID }) => ({ id: sessionID, parentID: "one", location: { directory: root } }) }, tool: {
+			hook: async () => {}, list: async () => [{ id: "subagent", execute: async () => ({ output: { sessionID: "child", status: "completed", output: "report" } }) }],
+			transform: async (callback) => { callback({ add: (tool) => tools.set(tool.name, tool) }); },
+		} }, { ownershipRoot: root, canonicalize: async (path) => path });
+		const refusal = await tools.get("fusion_start")!.execute({ task: "Task" }, context("ses_new")).then(() => "", (error: Error) => error.message);
+		expect(refusal).toContain("Another Fusion run owns this workspace (run run-pi, owner pi:pi-sup)");
+		expect(refusal).toContain("Reconcile or explicitly resolve that run before starting work.");
+		expect(refusal).toContain("run-pi");
+		expect(refusal).toContain("--confirm-stopped");
+		expect(refusal).toContain("/fusion-status");
+	} finally { host?.close(); await rm(root, { recursive: true, force: true }); }
+});
+
 test("scout guard capacity refuses new children without resetting live caps", async () => {
 	const tools = new Map<string, Tool>();
 	let before!: (event: { agent: string; tool: string; sessionID: string }) => void;
@@ -2899,8 +2958,8 @@ describe("/fusion-doctor command", () => {
 		await doctor.execute({ sessionID: "one" });
 		const text = doctorText(published);
 		expect(published.at(-1)!.description).toBe(`Fusion doctor\n${text}`);
-		expect(text).toContain("Fusion doctor (opencode, fusion-harness-extension@0.1.8): 8 ok");
-		expect(text).toContain("Fusion fusion-harness-extension@0.1.8 | host v2.2.5 (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)");
+		expect(text).toContain("Fusion doctor (opencode, fusion-harness-extension@0.1.9): 8 ok");
+		expect(text).toContain("Fusion fusion-harness-extension@0.1.9 | host v2.2.5 (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)");
 		expect(text).toContain("ok — Mode: persistent mode off");
 		expect(text).toContain("ok — Tools:");
 		expect(text).toContain("ok — Agents: fusion, fusion-executor, fusion-scout available (plugin-contributed)");
@@ -2924,16 +2983,16 @@ describe("/fusion-doctor command", () => {
 		const { doctor, published } = await doctorHarness({ appVersion: "2.3.0", agentMode: "absent" });
 		await doctor.execute({ sessionID: "one" });
 		const text = doctorText(published);
-		expect(text).toContain("warn — Versions: Fusion fusion-harness-extension@0.1.8 | host 2.3.0 (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)");
+		expect(text).toContain("warn — Versions: Fusion fusion-harness-extension@0.1.9 | host 2.3.0 (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)");
 		expect(text).toContain("re-pinned and its surfaces reverified");
 		expect(text).toContain("docs/install.md");
 		const newer = await doctorHarness({ appVersion: "2.5.0", agentMode: "absent" });
 		await newer.doctor.execute({ sessionID: "one" });
-		expect(doctorText(newer.published)).toContain("warn — Versions: Fusion fusion-harness-extension@0.1.8 | host 2.5.0 (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)");
+		expect(doctorText(newer.published)).toContain("warn — Versions: Fusion fusion-harness-extension@0.1.9 | host 2.5.0 (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)");
 		for (const accepted of ["2.4.1", "2.4.2"]) {
 			const host = await doctorHarness({ appVersion: accepted, agentMode: "absent" });
 			await host.doctor.execute({ sessionID: "one" });
-			expect(doctorText(host.published)).toContain(`ok — Versions: Fusion fusion-harness-extension@0.1.8 | host ${accepted} (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)`);
+			expect(doctorText(host.published)).toContain(`ok — Versions: Fusion fusion-harness-extension@0.1.9 | host ${accepted} (supported v2.2.3 – v2.2.5, v2.4.1 – v2.4.2)`);
 		}
 	});
 

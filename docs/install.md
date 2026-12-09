@@ -77,10 +77,10 @@ the host; the ownership registry is shared across harnesses (below).
 
 ## Installing for OpenCode
 
-### Native Git install (Fusion 0.1.8+, live-accepted OpenCode hosts)
+### Native Git install (Fusion 0.1.9+, live-accepted OpenCode hosts)
 
 ```sh
-opencode plugin add 'github:liodali/fusion-harness-extension#v0.1.8'
+opencode plugin add 'github:liodali/fusion-harness-extension#v0.1.9'
 ```
 
 This installs into OpenCode's global plugin configuration. Restart OpenCode
@@ -88,7 +88,7 @@ in your workspace, then use `/fusion-config` and `/fusion-run <task>`.
 All three agents are registered automatically; no wrapper or Markdown copy
 is needed. Remove any previous Fusion wrapper before enabling the package.
 The referenced release tag must exist on GitHub. To use the development
-branch after these changes are pushed, replace `#v0.1.8` with `#main`.
+branch after these changes are pushed, replace `#v0.1.9` with `#main`.
 
 The Git package preserves its Pi default export and supplies OpenCode through
 `exports["./server"]`, which OpenCode v2.2.5 prefers over `exports["."]`.
@@ -522,6 +522,32 @@ presentation exactly as it should be typed; request ids carry spaces, so
 the raw form would fail `resolve.ts` argument validation. The command is
 only ever displayed — running it, and confirming the worker stopped, is the
 operator's action.
+
+**A stale owner from a closed session (v0.1.9+).** A run whose owning
+session died keeps the workspace by design, and every new window for that
+workspace resurrects it at plugin load: the setup reattaches the retained
+lease, so the daemon holds the workspace coordinator until it exits, and
+`fusion_start` from any other session is refused. The refusal now carries
+the full story instead of a dead end — the owning session and run IDs, the
+retained pending action, and the two ways out: reopen the owning session
+(OpenCode sessions persist; recover there with the guided tools and
+finish with `fusion_reset`), or, after confirming the worker stopped,
+resolve explicitly. Two details the operator needs:
+
+- `fusion_reset` refuses another session's run by design — the old
+  "finish and reset that run first" advice was unreachable from a new
+  session; reopen the owning session or use the resolve command instead.
+- The resolve command takes the workspace coordinator, which the
+  resurrected daemon holds for its lifetime: close this workspace's
+  OpenCode windows (and any lingering `opencode serve` processes for it)
+  first, or the claim answers "Another Fusion process is coordinating
+  this workspace". After resolving, the next window starts clean.
+
+The ownership registry itself is safe to inspect any time:
+`~/.local/state/fusion/ownership/owners.sqlite` holds the live owner rows
+(`owner` table) and the resolved history (`archive` table); a leftover
+`*.sqlite-journal` next to a per-workspace coordinator database only
+means an interrupted write — the next open rolls it back automatically.
 
 **Blocked upstream (not fixable in this repository).** Recovery from a
 restart that lost the completion notification depends on parental-completion

@@ -280,7 +280,7 @@ export function describeRecoveryGuidance(recovery: RecoveryGuidance, tools: Reco
 			// Self-retrying host writes: the reason is already the display clause.
 			return `No recovery is owed; the run is active — ${recovery.reason.charAt(0).toUpperCase()}${recovery.reason.slice(1)}.`;
 		case "elsewhere":
-			return `Recovery: recover in the owning session — Call ${tools.resume} in the owning session (${recovery.owner ? `${recovery.owner.harness}:${recovery.owner.supervisorId}` : "its coordinator"}), or after inspecting the worker and workspace run: ${tools.resolveCommand}.`;
+			return `Recovery: recover in the owning session — Call ${tools.resume} in the owning session (${recovery.owner ? `${recovery.owner.harness}:${recovery.owner.supervisorId}` : "its coordinator"}), reopening or resuming that session first if it is closed, or after inspecting the worker and workspace run: ${tools.resolveCommand}.`;
 	}
 	// A host without a reconcile tool never derives "reconcile"; this is the
 	// defensive fallback if a future fact source routes around that.
