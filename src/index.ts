@@ -584,7 +584,7 @@ export default function (pi: ExtensionAPI) {
 		const workspace = await canonical(ctx.cwd);
 		const store = await registry();
 		const existing = await store.inspect(workspace);
-		if (existing && (existing.manifest.runId !== run.runId || existing.manifest.owner.harness !== "pi" || existing.manifest.owner.workspace !== workspace)) throw new Error("Another Fusion run owns this workspace. Reconcile or explicitly resolve it first.");
+		if (existing && (existing.manifest.runId !== run.runId || existing.manifest.owner.harness !== "pi" || existing.manifest.owner.workspace !== workspace)) throw new Error(`Another Fusion run owns this workspace (run ${existing.manifest.runId}, owner ${existing.manifest.owner.harness}:${existing.manifest.owner.supervisorId}). Reconcile or explicitly resolve it first. ${piForeignRecovery(existing.manifest).line}`);
 		const currentOwner = existing?.manifest.owner ?? { harness: "pi", supervisorId: ctx.sessionManager.getSessionId(), workspace };
 		const backend = (run.backend ?? state.executorBackend) === "durable" ? await loadDurableBackend() : sessionBackend;
 		if (!backend && !allowUnavailableForResolution) throw new Error("Pi Durable backend is unavailable.");

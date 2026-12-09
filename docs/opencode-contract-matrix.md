@@ -318,3 +318,33 @@ text are unit-covered (the status text parse accepts both the old and new
 `Saved [executor ]preference:` spellings, since sessions upgraded
 mid-flight carry old outputs in their inboxes). Full suite 673 pass /
 0 fail, typecheck clean.
+
+## Stale-owner refusal: the live incident and the fix (2026-12-09)
+
+A live incident surfaced a UX dead end, not a protocol gap: a Nov-3 run in
+`s3_client_dart` whose owning session died kept the workspace, and every
+new window resurrected it at plugin load (the setup reattach claims the
+retained lease with the record's own token, holding the per-workspace
+coordinator for the daemon's lifetime). `fusion_start` from a new session
+was refused with "finish and reset that run first" — unreachable advice,
+because `fusion_reset` refuses foreign owners by design, and the owning
+session was closed. The operator resolve CLI was additionally blocked by
+the resurrected daemon's coordinator gate. Diagnosis evidence: the
+`owners.sqlite` row (run, owner session, pending execute), the daemon's
+held gate FD (lsof), the hot gate journal, and the resolve CLI's
+coordinator refusal — after closing the daemon, the CLI resolved the
+record and the workspace started clean.
+
+Fix (v0.1.9): every foreign-owner refusal now carries the guided
+recovery instead of a dead end — the owning run and session IDs, the
+retained pending action, the two resolutions (reopen the owning session
+and recover there, or the exact POSIX-quoted resolve command), and the
+pointer to /fusion-status and /fusion-doctor. The registry layer's own
+refusals carry the record identity (run/owner) and the coordination
+refusal names the resurrected-daemon case (close this workspace's
+windows and retry). The shared "recover in the owning session" line now
+says to reopen or resume the owning session first if it is closed, and
+Pi's claim refusal carries the same guided recovery. Two unit tests
+reproduce the exact incident: the setup-reattach refusal from a seeded
+dead-session record, and the cross-harness claim refusal from a seeded
+Pi-owned record.

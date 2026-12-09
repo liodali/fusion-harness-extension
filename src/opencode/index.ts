@@ -1470,6 +1470,32 @@ export default {
 				...(guidance.pending ? { pending: guidance.pending } : {}),
 			};
 		}
+		/** The guided-recovery suffix shared by every foreign-owner refusal: the
+		 * same next action fusion_status and the doctor derive, never a dead-end
+		 * "finish and reset that run first" instruction that reset would itself
+		 * refuse (reset never operates on another session's run). */
+		function guidedRecoverySuffix(record: RunManifest): string {
+			return `${foreignRecovery(record).line} /fusion-status and /fusion-doctor show the full guided recovery.`;
+		}
+		/** The refusal for a run this session does not own. The registry record
+		 * wins; the reattached lease manifest is the fallback when the registry
+		 * read fails, so the owning facts survive registry outages. */
+		async function foreignOwnerRefusal(fallback?: RunManifest): Promise<string> {
+			const record = (await registry.inspect(workspace).catch(() => undefined))?.manifest ?? fallback;
+			if (!record) return "Another Fusion session owns this workspace. Recover in that run's owning session, or resolve it explicitly after confirming its worker stopped; /fusion-status shows the guided recovery.";
+			return `Another Fusion session owns this workspace (run ${record.runId}, owner ${record.owner.harness}:${record.owner.supervisorId}${record.pending ? `, pending ${record.pending.action}` : ""}). ${guidedRecoverySuffix(record)}`;
+		}
+		/** Claim with an actionable refusal: when an existing record blocks the
+		 * claim, its identity and resolution path ride along in the error. */
+		async function claimWithRecovery(run: Run): Promise<void> {
+			if (run.lease) return;
+			try { run.lease = await registry.claim(manifest(run)); }
+			catch (error) {
+				const record = (await registry.inspect(workspace).catch(() => undefined))?.manifest;
+				if (!record) throw error;
+				throw new Error(`${error instanceof Error ? error.message : String(error)} ${guidedRecoverySuffix(record)}`);
+			}
+		}
 		/** The activity card's recovery line: only for actions an operator
 		 * must act on (owed recovery, or a stopped run's release step).
 		 * Protocol steps and in-flight waits stay on status/resume. */
@@ -1849,7 +1875,7 @@ export default {
 		/** Shared run-start control behind fusion_start and the /fusion command. */
 		async function startRun(sessionID: string, task: string): Promise<Run> {
 			if (resetting || starting || configuring) throw new Error("A Fusion run transition is in progress.");
-			if (owner && owner !== sessionID) throw new Error("Another Fusion session owns this workspace. Finish and reset that run first.");
+			if (owner && owner !== sessionID) throw new Error(await foreignOwnerRefusal(runs.get(owner)?.lease?.manifest));
 			if (scoutInFlight || hasBackgroundScout()) throw new Error("A Fusion scout is still running; wait for it to stop before starting a run.");
 			const run = await runFor(sessionID);
 			if (resetting || starting || configuring) throw new Error("A Fusion run transition is in progress.");
@@ -1862,7 +1888,7 @@ export default {
 				if (parent.id !== sessionID || !parent.location?.directory || await canonicalize(parent.location.directory) !== workspace) throw new Error("OpenCode supervisor session or workspace does not match.");
 				// Scouting that preceded the run start is part of the same run.
 				run.controller.start(task, { preserveScoutCalls: true });
-				if (!run.lease) run.lease = await registry.claim(manifest(run));
+				if (!run.lease) await claimWithRecovery(run);
 				owner = sessionID;
 				await persist(sessionID, run);
 				return run;
@@ -2522,7 +2548,7 @@ export default {
 					const delegateBudgetError = await budgetRefusal(context.sessionID, run);
 					if (delegateBudgetError) throw new Error(delegateBudgetError);
 					if (run.controller.uncertain) throw new Error("The executor's last turn has an unknown outcome. Review the child session and working tree before recovery; automatic retry is disabled.");
-					if (owner && owner !== context.sessionID) throw new Error("Another Fusion session owns this workspace. Finish and reset that run first.");
+					if (owner && owner !== context.sessionID) throw new Error(await foreignOwnerRefusal(runs.get(owner)?.lease?.manifest));
 					if (action === "execute" && run.controller.state.originalTask && typeof value.originalTask === "string" && value.originalTask !== run.controller.state.originalTask) throw new Error("The original task was already recorded by fusion_start and cannot be replaced.");
 					const error = run.controller.beginDelegation(action, OPENCODE_CAPABILITIES, value.brief);
 					if (error) throw new Error(error);
@@ -2551,8 +2577,8 @@ export default {
 							// Authoritative in-sequence claim: the precondition above is a
 							// fast guard, this re-check wins the workspace before intent.
 							claim: async () => {
-								if (owner && owner !== context.sessionID) throw new Error("Another Fusion session owns this workspace. Finish and reset that run first.");
-								if (!run.lease) run.lease = await registry.claim(manifest(run));
+								if (owner && owner !== context.sessionID) throw new Error(await foreignOwnerRefusal(runs.get(owner)?.lease?.manifest));
+								if (!run.lease) await claimWithRecovery(run);
 								owner = context.sessionID;
 							},
 							recordIntent: () => persist(context.sessionID, run),

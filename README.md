@@ -40,11 +40,11 @@ flowchart LR
 
 ### OpenCode quick start
 
-For Fusion **0.1.8+**, use a live-accepted OpenCode host — **2.2.3–2.2.5** or
+For Fusion **0.1.9+**, use a live-accepted OpenCode host — **2.2.3–2.2.5** or
 **2.4.1–2.4.2** — and Bun for native Git installation:
 
 ```sh
-opencode plugin add 'github:liodali/fusion-harness-extension#v0.1.8'
+opencode plugin add 'github:liodali/fusion-harness-extension#v0.1.9'
 ```
 
 Restart OpenCode, then use `/fusion-config` and `/fusion-run <task>`. The
@@ -65,7 +65,7 @@ replacing the tarball path with your download:
 
 ```sh
 cd /path/to/your/project
-bun add /path/to/fusion-opencode-0.1.8.tgz
+bun add /path/to/fusion-opencode-0.1.9.tgz
 ```
 
 Then add the plugin to your project's `opencode.json(c)`. **Append to the

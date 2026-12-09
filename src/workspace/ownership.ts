@@ -187,7 +187,7 @@ export async function openWorkspaceRegistry(directory = ownershipDirectory()) {
 			catch (error) {
 				gate.close();
 				const code = typeof error === "object" && error !== null && "errcode" in error ? (error as { errcode: unknown }).errcode : undefined;
-				if (typeof code === "number" && [5, 6].includes(code & 0xff)) throw new Error("Another Fusion process is coordinating this workspace. Wait for it to finish.", { cause: error });
+				if (typeof code === "number" && [5, 6].includes(code & 0xff)) throw new Error("Another Fusion process is coordinating this workspace. Wait for it to finish; if no Fusion work is running, a window or process for this workspace may be holding a recovered run — close it and retry.", { cause: error });
 				throw new Error("Cannot acquire the Fusion workspace coordinator; inspect the ownership storage.", { cause: error });
 			}
 			let current: OwnedRun;
@@ -201,7 +201,7 @@ export async function openWorkspaceRegistry(directory = ownershipDirectory()) {
 				if (existing) {
 					const prior = existing.manifest;
 					if (prior.owner.workspace !== workspace || prior.runId !== snapshot.runId || prior.owner.harness !== snapshot.owner.harness || prior.owner.supervisorId !== snapshot.owner.supervisorId || resumeToken !== existing.token) {
-						throw new Error("Another Fusion run owns this workspace. Reconcile or explicitly resolve that run before starting work.");
+						throw new Error(`Another Fusion run owns this workspace (run ${prior.runId}, owner ${prior.owner.harness}:${prior.owner.supervisorId}). Reconcile or explicitly resolve that run before starting work.`);
 					}
 					current = existing;
 				} else {
