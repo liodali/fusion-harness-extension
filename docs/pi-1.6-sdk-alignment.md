@@ -624,3 +624,22 @@ the live acceptance round on a real Claude Code host (the same gate
 OpenCode releases ship through), hook-based subagent observation, and
 usage observation remain open; the Codex port reuses this sidecar layer
 directly.
+
+### Infra: CI dependency resolution is now frozen (2026-12-09)
+
+The v0.2.0 PR exposed a latent CI weakness: bun.lock was never
+committed (.gitignore's *.lock), so every CI run re-resolved the full
+dependency world (1496 packages against the lockfile's 407) and passed
+only while the npm registry stayed internally consistent. On 2026-12-09
+an @aws-sdk family published versions declaring ranges
+(@aws-sdk/nested-clients ^3.998.7 and friends) with no matching
+registry versions, and every fresh resolution started failing - the
+repo's own lockfile remained healthy throughout (frozen install: 420
+installs across 407 packages, no changes). Fix: bun.lock is committed
+(.gitignore keeps *.lock but carves out !bun.lock, the same
+tracked-exception style the docs use) and both CI install steps run
+`bun install --frozen-lockfile`, so resolution is deterministic and a
+lockfile/registry mismatch fails loudly at the install step instead of
+re-resolving silently. This is the same pinning discipline the host
+ranges and model cohorts already follow, applied to the build's own
+dependency tree.
