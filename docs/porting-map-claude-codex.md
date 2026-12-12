@@ -256,3 +256,36 @@ registry the sidecar guards, and the docs say so rather than implying
 Desktop cloud is a host. Verified live on the operator's machine: the
 user-scope registration connected (`claude mcp list` health check boots
 the sidecar through the real host path).
+
+## Update: the Fusion mod — the GUI the operator asked for (2026-12-12)
+
+Claude Code Mods (v2.1.287+, terminal and the Desktop app's Code tab)
+turned out to be the exact surface for the operator's ask: "fusion as a
+mode with GUI configuration". The repository is now itself a Claude Code
+plugin — `.claude-plugin/plugin.json` (manifest + the sidecar as the
+`fusion` MCP server via ${CLAUDE_PLUGIN_ROOT}), `hooks/register.js` (the
+mod), `agents/` (default executor/scout definitions generated from the
+shared prompts, pinned against the generators by a unit test), and a
+marketplace manifest for `/plugin install fusion-claudecode`.
+
+The mod draws a band above the prompt (`AbovePrompt`): the live run
+summary from the sidecar's new workspace snapshot
+(`.claude/fusion-status.json`, written on every persisted state change
+and removed on reset — a cache of the manifest, which stays the
+authority), a **Start** task input, a free **Status** toast, a
+**Model** picker (haiku/sonnet/opus), and **Reset**. The mod also owns
+the seven fusion commands (registered with literal names so the
+pre-install review lists them; a taken name is skipped gracefully). One
+discipline throughout: buttons and commands only submit the same
+instructions a typed command would, so the supervisor session stays the
+protocol's only driver — the mod is a view and a launcher, never a
+second controller.
+
+Verification: `claude plugin validate` passes with the full trust listing
+(handled events, calls, spelled command names, the mcp server, both
+agents); ten unit tests pin the mod (registrations and immediate flags,
+taken-name tolerance, the display-only free status path, the instruction
+turns, the band tree with its buttons, the model picker's submit, the
+task input's submit, honest parsing); the sidecar snapshot has its own
+service tests; `hooks/register.d.ts` declares the mod's contract for the
+TypeScript suite.

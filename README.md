@@ -2,7 +2,7 @@
 
 Plan with a supervisor. Delegate implementation to an executor. Review the actual changes before finishing.
 
-Fusion runs as a harness extension — a **Pi extension**, an **OpenCode plugin**, or a **Claude Code sidecar** (project-scoped MCP server with generated agents and commands) today, with more harnesses to come. Each agent has its own conversation and works in the same project directory.
+Fusion runs as a harness extension — a **Pi extension**, an **OpenCode plugin**, or a **Claude Code plugin** (a live mod with GUI configuration, the fusion commands, the agents, and the sidecar MCP server) today, with more harnesses to come. Each agent has its own conversation and works in the same project directory.
 
 ## How it works
 
@@ -40,11 +40,11 @@ flowchart LR
 
 ### OpenCode quick start
 
-For Fusion **0.2.1+**, use a live-accepted OpenCode host — **2.2.3–2.2.5** or
+For Fusion **0.3.0+**, use a live-accepted OpenCode host — **2.2.3–2.2.5** or
 **2.4.1–2.4.2** — and Bun for native Git installation:
 
 ```sh
-opencode plugin add 'github:liodali/fusion-harness-extension#v0.2.1'
+opencode plugin add 'github:liodali/fusion-harness-extension#v0.3.0'
 ```
 
 Restart OpenCode, then use `/fusion-config` and `/fusion-run <task>`. The
@@ -65,7 +65,7 @@ replacing the tarball path with your download:
 
 ```sh
 cd /path/to/your/project
-bun add /path/to/fusion-opencode-0.2.1.tgz
+bun add /path/to/fusion-opencode-0.3.0.tgz
 ```
 
 Then add the plugin to your project's `opencode.json(c)`. **Append to the

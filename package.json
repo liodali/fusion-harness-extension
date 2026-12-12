@@ -1,6 +1,6 @@
 {
   "name": "fusion-harness-extension",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Supervisor-executor orchestration extension for multiple harnesses (Pi and OpenCode today)",
   "type": "module",
   "keywords": [

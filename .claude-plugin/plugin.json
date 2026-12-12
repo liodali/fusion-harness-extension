@@ -1,0 +1,20 @@
+{
+  "name": "fusion-claudecode",
+  "version": "0.3.0",
+  "description": "Fusion's supervisor/executor protocol for Claude Code: the sidecar MCP tools, a live band above the prompt with buttons and a task field, the fusion commands, and the executor and scout agents.",
+  "author": {
+    "name": "liodali"
+  },
+  "mcpServers": {
+    "fusion": {
+      "type": "stdio",
+      "command": "bun",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/src/claudecode/main.ts"
+      ]
+    }
+  },
+  "network": {
+    "hosts": []
+  }
+}

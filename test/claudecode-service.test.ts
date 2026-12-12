@@ -266,6 +266,30 @@ describe("Claude Code sidecar", () => {
 		}
 	});
 
+	test("the sidecar writes the mod's workspace status snapshot and removes it on reset", async () => {
+		const workspace = await tempWorkspace();
+		const { sidecar } = await sidecarFor(workspace);
+		const { readFile, rm } = await import("node:fs/promises");
+		try {
+			await call(sidecar, "fusion_start", { task: "snapshot check" });
+			const snapshot = JSON.parse(await readFile(join(workspace, ".claude", "fusion-status.json"), "utf8"));
+			expect(snapshot.phase).toBe("planning");
+			expect(snapshot.runId).toBeTruthy();
+			await call(sidecar, "fusion_reset");
+			await expect(readFile(join(workspace, ".claude", "fusion-status.json"), "utf8")).rejects.toThrow();
+			void rm;
+		} finally {
+			await sidecar.close();
+		}
+	});
+
+	test("the plugin's committed agent files match the generators (no drift)", async () => {
+		const { executorAgentMarkdown, scoutAgentMarkdown, validateClaudeModel } = await import("../src/claudecode/service.ts");
+		const { readFile } = await import("node:fs/promises");
+		expect(await readFile("agents/fusion-executor.md", "utf8")).toBe(executorAgentMarkdown(validateClaudeModel("sonnet")));
+		expect(await readFile("agents/fusion-scout.md", "utf8")).toBe(scoutAgentMarkdown(validateClaudeModel("haiku")));
+	});
+
 	test("the doctor reports the sidecar backend honestly", async () => {
 		const workspace = await tempWorkspace();
 		const { sidecar } = await sidecarFor(workspace);
