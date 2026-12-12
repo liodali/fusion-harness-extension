@@ -1,6 +1,6 @@
 # Pi SDK 1.6.0 / OpenCode plugin SDK alignment (2.3.2 → 2.4.1)
 
-Status: **complete for v0.4.0** (2026-12-12). The installed-package parity
+Status: **complete for v0.4.1** (2026-12-12). The installed-package parity
 gate passed on the pinned OpenCode **2.4.1** host and on the operator's
 installed CLI, and Pi parity passed on 1.6.0; the supported-host
 declaration is final: **OpenCode v2.2.3 – v2.2.5 and v2.4.1 – v2.4.2**
@@ -715,3 +715,53 @@ load green on the packed artifact. Open: the live round on the
 operator's Claude Code and Desktop hosts, which now covers the mode
 selection (/output-style fusion-claudecode:fusion) and a risky command
 during a run.
+
+### v0.4.1: the validate findings fixed (2026-12-12)
+
+Four findings from the operator's plugin validation round, each verified
+in the code before anything was changed:
+
+- **The doctor warned on a fresh plugin install.** `agentFacts` looked
+  only at the workspace's `.claude/agents`, so an empty workspace
+  reported `fusion-executor` and `fusion-scout` as not visible — with
+  advice the renderer never even showed (differences were dropped for
+  unavailable agents). Claude Code exports `CLAUDE_PLUGIN_ROOT` to the
+  plugin's stdio MCP servers (verified against the plugin manifest
+  reference), so when it is set the doctor now counts the plugin's own
+  agents directory as the contribution, names every source it sees
+  when workspace files also exist, and the unavailable branch keeps its
+  honest warning with context-appropriate recovery advice — now
+  rendered. The scout gained its own models fact: the plugin ships the
+  executor on sonnet and the scout on haiku (read from the plugin's
+  agent files, not assumed), and a `/fusion-config` choice is reported
+  as workspace files carrying the selection.
+- **The README's scout claim was false on Claude Code.** "The scout
+  uses the executor model" holds on Pi and OpenCode and after a
+  `/fusion-config` choice on Claude Code; the plugin's shipped defaults
+  are executor sonnet, scout haiku (already pinned by the no-drift
+  agent test). The README bullet, the quick start, and docs/install.md
+  now state the shipped defaults.
+- **The plugin directory would refuse a submission.** `LICENSE` (MIT)
+  now exists at the plugin root and `plugin.json` declares
+  `"license": "MIT"`; a unit test pins the manifest license, its match
+  with package.json, and the version lock-step.
+- **The installed plugin was behind** (0.3.0 vs 0.4.0): updated through
+  `claude plugin update fusion-claudecode@fusion` after this release
+  was tagged.
+
+Remaining validate notes, handled honestly: the directory profile's
+ICON_MISSING (the submission listing wants an icon; local use and
+validation pass without it — offered to the operator, not generated
+unasked) and the `.DS_Store` findings (untracked, already gitignored;
+the validator itself notes only committed files submit).
+
+Verification: the plugin-aware doctor is pinned in both directions
+(plugin context — agents available with named sources, shipped models
+reported; workspace context — the honest warning with its advice now
+rendered), the renderer changes are pinned in the doctor core suite,
+and a live stdio smoke booted the sidecar with `CLAUDE_PLUGIN_ROOT`
+set and read the doctor over the wire: 0.4.1,
+`fusion-claudecode:fusion-executor`/`-scout`, the sonnet and haiku
+shipped defaults, and no fresh-install warning. `claude plugin
+validate` passes. Suite 712 pass / 0 fail, package-load green on the
+packed artifact.

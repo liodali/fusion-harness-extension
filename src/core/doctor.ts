@@ -25,7 +25,7 @@ export interface DoctorCheck {
 
 /** One configured role model as the doctor read it from the host. */
 export interface DoctorModelFact {
-	role: "supervisor" | "executor";
+	role: "supervisor" | "executor" | "scout";
 	label: string;
 	/** The host's own model catalog contains this exact model (local read). */
 	inCatalog: boolean;
@@ -41,6 +41,10 @@ export interface DoctorModelFact {
 export interface DoctorAgentFact {
 	id: string;
 	state: "available" | "conflict" | "unavailable";
+	/** Where an available agent's definition actually lives, when the host
+	 * can name it (e.g. the plugin's own agents directory vs the
+	 * workspace's .claude/agents files). */
+	sources?: string[];
 	differences?: string[];
 }
 
@@ -231,7 +235,7 @@ function agentsCheck(agents: NonNullable<DoctorFacts["agents"]>): DoctorCheck {
 	if (problems.length > 0) {
 		const detail = problems.map((agent) => agent.state === "conflict"
 			? `${agent.id} overridden${agent.differences?.length ? ` (${agent.differences.join(", ")})` : ""}`
-			: `${agent.id} not visible to the host`).join("; ");
+			: `${agent.id} not visible${agent.differences?.length ? ` (${agent.differences.join(", ")})` : ""}`).join("; ");
 		return {
 			id: "agents",
 			title: "Agents",
@@ -242,11 +246,12 @@ function agentsCheck(agents: NonNullable<DoctorFacts["agents"]>): DoctorCheck {
 				: "Restart the host or reinstall Fusion's agents (docs/install.md); the first registration replay may not see later contributions.",
 		};
 	}
+	const listing = facts.map((agent) => agent.sources?.length ? `${agent.id} — ${agent.sources.join(" and ")}` : agent.id).join(", ");
 	return {
 		id: "agents",
 		title: "Agents",
 		status: "ok",
-		detail: `${facts.map((agent) => agent.id).join(", ")} available${agents.contributionSupported ? " (plugin-contributed)" : ""}.`,
+		detail: `${listing} available${agents.contributionSupported ? " (plugin-contributed)" : ""}.`,
 	};
 }
 

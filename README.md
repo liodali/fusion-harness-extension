@@ -21,7 +21,7 @@ flowchart LR
 ## What you get
 
 - **Separate roles:** the supervisor plans and reviews; the executor edits and runs checks.
-- **Independent model choices:** use a stronger supervisor and a cheaper executor. The scout uses the executor model.
+- **Independent model choices:** use a stronger supervisor and a cheaper executor. The scout uses the executor model on Pi and OpenCode, and after a `/fusion-config` choice on Claude Code; the Claude Code plugin's shipped defaults are executor on sonnet and scout on haiku.
 - **Read-only scouting:** investigate the codebase without filling the supervisor's context with search output.
 - **Review based on evidence:** structured worker reports, actual Git changes, check results, and blockers.
 - **Bounded revisions:** up to three revisions and one final fix before the closing summary.
@@ -41,11 +41,11 @@ flowchart LR
 
 ### OpenCode quick start
 
-For Fusion **0.4.0+**, use a live-accepted OpenCode host — **2.2.3–2.2.5** or
+For Fusion **0.4.1+**, use a live-accepted OpenCode host — **2.2.3–2.2.5** or
 **2.4.1–2.4.2** — and Bun for native Git installation:
 
 ```sh
-opencode plugin add 'github:liodali/fusion-harness-extension#v0.4.0'
+opencode plugin add 'github:liodali/fusion-harness-extension#v0.4.1'
 ```
 
 Restart OpenCode, then use `/fusion-config` and `/fusion-run <task>`. The
@@ -66,7 +66,7 @@ replacing the tarball path with your download:
 
 ```sh
 cd /path/to/your/project
-bun add /path/to/fusion-opencode-0.4.0.tgz
+bun add /path/to/fusion-opencode-0.4.1.tgz
 ```
 
 Then add the plugin to your project's `opencode.json(c)`. **Append to the
@@ -161,8 +161,9 @@ agents, and the sidecar MCP server that owns the run state. The output
 style arms the supervisor protocol for the session: runs own the workspace,
 implementation goes through `fusion_delegate` to the executor subagent,
 every delegation settles through `fusion_reconcile`, and models are
-Fusion's to manage — the executor/scout run the `/fusion-config` choice,
-and the session's own model stays yours. While a run is active,
+Fusion's to manage — the executor/scout run the `/fusion-config` choice
+(shipped defaults: executor sonnet, scout haiku), and the session's own
+model stays yours. While a run is active,
 destructive shell commands (`rm -rf`, hard resets, force pushes,
 `git clean -[fxd]`, `chmod -R`, `sudo`) wait for a **Run it / Refuse**
 answer whose safe default refuses; outside a run, Claude Code's own
@@ -249,4 +250,4 @@ Model-consuming integration checks are opt-in; commands are listed in the [opera
 
 ## License
 
-MIT. Independent community project; not affiliated with Cognition or Devin.
+MIT — see [LICENSE](LICENSE). Independent community project; not affiliated with Cognition or Devin.

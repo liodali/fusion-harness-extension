@@ -103,6 +103,12 @@ controller. The band draws in the terminal, the **Desktop app's Code
 tab**, and the VS Code extension; where nothing draws (`claude -p`, the
 Agent SDK), the commands still answer with text.
 
+The plugin's agent files ship with the executor on **sonnet** and the
+scout on **haiku**; a `/fusion-config` choice (or the workspace
+installer's model argument) writes `.claude/agents` files carrying the
+selection for both roles. `/fusion-doctor` reports which agent files it
+sees, where each lives, and what model each carries.
+
 The alternative, workspace-local install below (no plugin) writes the
 same sidecar entry and agents into one project:
 
@@ -187,10 +193,10 @@ How the port works, and what it honestly cannot do (also in
 
 ## Installing for OpenCode
 
-### Native Git install (Fusion 0.4.0+, live-accepted OpenCode hosts)
+### Native Git install (Fusion 0.4.1+, live-accepted OpenCode hosts)
 
 ```sh
-opencode plugin add 'github:liodali/fusion-harness-extension#v0.4.0'
+opencode plugin add 'github:liodali/fusion-harness-extension#v0.4.1'
 ```
 
 This installs into OpenCode's global plugin configuration. Restart OpenCode
@@ -198,7 +204,7 @@ in your workspace, then use `/fusion-config` and `/fusion-run <task>`.
 All three agents are registered automatically; no wrapper or Markdown copy
 is needed. Remove any previous Fusion wrapper before enabling the package.
 The referenced release tag must exist on GitHub. To use the development
-branch after these changes are pushed, replace `#v0.4.0` with `#main`.
+branch after these changes are pushed, replace `#v0.4.1` with `#main`.
 
 The Git package preserves its Pi default export and supplies OpenCode through
 `exports["./server"]`, which OpenCode v2.2.5 prefers over `exports["."]`.

@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createClaudeSidecar, validateClaudeModel, writeClaudeAgents, CLAUDE_CAPABILITIES } from "../src/claudecode/service.ts";
@@ -301,5 +301,44 @@ describe("Claude Code sidecar", () => {
 		} finally {
 			await sidecar.close();
 		}
+	});
+
+	test("the doctor is plugin-aware: a fresh plugin install is not warned, and the shipped models are reported honestly", async () => {
+		const workspace = await tempWorkspace();
+		const { sidecar } = await sidecarFor(workspace);
+		const previousRoot = process.env.CLAUDE_PLUGIN_ROOT;
+		try {
+			// Claude Code exports CLAUDE_PLUGIN_ROOT to the plugin's stdio MCP
+			// servers; this repo's own agents/ directory plays that role.
+			process.env.CLAUDE_PLUGIN_ROOT = process.cwd();
+			const pluginDoctor = await call(sidecar, "fusion_doctor");
+			expect(pluginDoctor).toContain("fusion-claudecode:fusion-executor");
+			expect(pluginDoctor).toContain("sonnet (the plugin's shipped default)");
+			expect(pluginDoctor).toContain("haiku (the plugin's shipped default)");
+			expect(pluginDoctor).not.toContain("not visible");
+
+			// Without the plugin context, the same fresh workspace keeps the
+			// honest warning — and its guided advice is now rendered.
+			delete process.env.CLAUDE_PLUGIN_ROOT;
+			const workspaceDoctor = await call(sidecar, "fusion_doctor");
+			expect(workspaceDoctor).toContain("fusion-executor not visible");
+			expect(workspaceDoctor).toContain("run fusion_configure to write it");
+			expect(workspaceDoctor).not.toContain("fusion-claudecode:fusion-executor");
+		} finally {
+			if (previousRoot === undefined) delete process.env.CLAUDE_PLUGIN_ROOT;
+			else process.env.CLAUDE_PLUGIN_ROOT = previousRoot;
+			await sidecar.close();
+		}
+	});
+
+	test("the plugin manifest declares its license and stays in step with the package", async () => {
+		const manifest = JSON.parse(await readFile(".claude-plugin/plugin.json", "utf8"));
+		const pkg = JSON.parse(await readFile("package.json", "utf8"));
+		expect(manifest.license).toBe("MIT");
+		expect(manifest.license).toBe(pkg.license);
+		expect(manifest.version).toBe(pkg.version);
+		const license = await readFile("LICENSE", "utf8");
+		expect(license).toContain("MIT License");
+		expect(license).toContain("liodali");
 	});
 });

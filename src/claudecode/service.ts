@@ -32,7 +32,7 @@ import { snapshotWorkspace, workspaceEvidenceRefs, type GitExec, type WorkspaceS
 import { buildSupervisorPrompt, buildScoutPrompt, EXECUTOR_SYSTEM_PROMPT, SCOUT_SYSTEM_PROMPT } from "../prompts.ts";
 import type { WorkerCapabilities, WorkerModelConfig } from "../core/worker.ts";
 import type { McpToolDefinition, McpToolResult } from "../mcp/protocol.ts";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 
@@ -434,19 +434,34 @@ export async function createClaudeSidecar(fusionVersion: string, deps: ClaudeSid
 				conflicts.push(`a claude-owned record exists without an active sidecar run (run ${owned.manifest.runId}); recover in the owning session, or resolve it explicitly`);
 			}
 			const configuredModel = run?.model ?? sidecarFile.model;
+			const [shippedExecutor, shippedScout] = await Promise.all([pluginShippedModel("fusion-executor.md"), pluginShippedModel("fusion-scout.md")]);
 			const facts: DoctorFacts = {
 				harness: "claude",
 				fusionVersion,
 				hostVersion: await claudeCliVersion(),
 				mode: { enabled: true, kind: "per-run protocol", hint: "fusion tools act only inside a run; fusion_start begins one" },
 				tools: { expected: definitions.map((definition) => definition.name), registered: definitions.map((definition) => definition.name) },
-				agents: { kind: "host-agents", contributionSupported: true, facts: await agentFacts(workspace), note: "fusion-executor and fusion-scout ship as Claude Code agent-definition files (.claude/agents); the scout's read-only-ness is its tool allowlist" },
+				agents: {
+					kind: "host-agents",
+					contributionSupported: true,
+					facts: await agentFacts(workspace),
+					note: process.env.CLAUDE_PLUGIN_ROOT
+						? "the plugin contributes fusion-claudecode:fusion-executor and fusion-claudecode:fusion-scout from its own agents directory; workspace .claude/agents files, when present, carry a /fusion-config choice; the scout's read-only-ness is its tool allowlist"
+						: "fusion-executor and fusion-scout ship as Claude Code agent-definition files (.claude/agents); the scout's read-only-ness is its tool allowlist",
+				},
 				models: {
 					catalogAvailable: true,
-					facts: [{ role: "executor", label: configuredModel ? `anthropic/${configuredModel.modelId}` : "sonnet (the default tier)", inCatalog: true, policyNote: configuredModel ? undefined : "no explicit selection was made; the agent files carry the default" }],
+					facts: [
+						{ role: "executor", label: configuredModel ? `anthropic/${configuredModel.modelId}` : shippedExecutor ? `${shippedExecutor} (the plugin's shipped default)` : "sonnet (the default tier)", inCatalog: true, ...(configuredModel ? {} : { policyNote: "no explicit selection was made; the agent files carry the default" }) },
+						{ role: "scout", label: configuredModel ? `anthropic/${configuredModel.modelId}` : shippedScout ? `${shippedScout} (the plugin's shipped default)` : "sonnet (the default tier)", inCatalog: true, ...(configuredModel ? {} : { policyNote: "no explicit selection was made; the agent files carry the default" }) },
+					],
 					authProbe: "network",
 					authProbeDetail: "Claude Code performs its own auth; the sidecar never probes credentials",
-					note: "the supervisor's model is the Claude Code session's own selection; the executor and scout models are the agent-definition files' model field",
+					note: process.env.CLAUDE_PLUGIN_ROOT
+						? (configuredModel
+							? `a /fusion-config choice writes workspace .claude/agents files carrying anthropic/${configuredModel.modelId} for both roles; the plugin's own agent files keep their shipped defaults`
+							: "the plugin's agent files ship the executor and scout models shown above; the supervisor's model is the Claude Code session's own selection")
+						: "the supervisor's model is the Claude Code session's own selection; the executor and scout models are the agent-definition files' model field",
 				},
 				backend: { configured: "claude-code sidecar (shape A: native subagent delegation, textual settlement via fusion_reconcile)", capabilities: CLAUDE_CAPABILITIES, available: true, note: "usage is not observed on this host; no token or cost figures are claimed" },
 				ownership: { directory: ownershipProbe.directory, ready: ownershipProbe.ready, initialized: ownershipProbe.initialized, ...(ownershipProbe.entries !== undefined ? { entries: ownershipProbe.entries } : {}), ...(ownershipProbe.problem ? { problem: ownershipProbe.problem } : {}), ...(ownershipProbe.fix ? { fix: ownershipProbe.fix } : {}) },
@@ -511,12 +526,44 @@ export async function writeClaudeAgents(workspace: string, model: WorkerModelCon
 	return { executor, scout };
 }
 
-async function agentFacts(workspace: string): Promise<DoctorFacts["agents"] extends { facts?: infer T } ? T : never> {
+/** The model a plugin-shipped agent file carries, read from the plugin's
+ * own agents directory. Claude Code exports CLAUDE_PLUGIN_ROOT to the
+ * plugin's stdio MCP servers, so its presence is the documented seam for
+ * "this sidecar runs as the plugin" — and the marketplace manages that
+ * directory, so a configured choice lands in workspace files instead. */
+async function pluginShippedModel(file: string): Promise<string | undefined> {
+	const root = process.env.CLAUDE_PLUGIN_ROOT;
+	if (!root) return undefined;
+	try {
+		return (await readFile(join(root, "agents", file), "utf8")).match(/^model:\s*(.+)$/m)?.[1]?.trim();
+	} catch {
+		return undefined;
+	}
+}
+
+/** Where the sidecar looks for the Claude Code agent definitions: the
+ * plugin's own agents directory when Claude Code launched it as the plugin
+ * (fresh plugin installs are not warned about an empty workspace), and
+ * the workspace's .claude/agents files the installer and fusion_configure
+ * write. An agent missing from every source is unavailable with
+ * context-appropriate recovery advice. */
+async function agentFacts(workspace: string): Promise<DoctorAgentFact[]> {
+	const pluginRoot = process.env.CLAUDE_PLUGIN_ROOT;
+	const present = async (path: string) => access(path).then(() => true, () => false);
 	const check = async (id: string, file: string): Promise<DoctorAgentFact> => {
-		const present = await (await import("node:fs/promises")).access(join(workspace, ".claude", "agents", file)).then(() => true, () => false);
-		return { id, state: present ? "available" : "unavailable", ...(present ? {} : { differences: [`${file} is missing from .claude/agents; run fusion_configure to write it`] }) };
+		const sources: string[] = [];
+		if (pluginRoot && await present(join(pluginRoot, "agents", file))) sources.push(`the plugin's agents/${file} (fusion-claudecode:${id})`);
+		if (await present(join(workspace, ".claude", "agents", file))) sources.push(`workspace .claude/agents/${file}`);
+		if (sources.length > 0) return { id, state: "available", sources };
+		return {
+			id,
+			state: "unavailable",
+			differences: pluginRoot
+				? [`${file} is missing from the plugin's agents directory and the workspace; reinstall the plugin (claude plugin update fusion-claudecode@fusion) or run fusion_configure to write workspace agent files`]
+				: [`${file} is missing from .claude/agents; run fusion_configure to write it`],
+		};
 	};
-	return Promise.all([check("fusion-executor", "fusion-executor.md"), check("fusion-scout", "fusion-scout.md")]) as never;
+	return Promise.all([check("fusion-executor", "fusion-executor.md"), check("fusion-scout", "fusion-scout.md")]);
 }
 
 async function claudeCliVersion(): Promise<string | undefined> {
