@@ -301,3 +301,20 @@ is the mod's Bash tool.call guard that holds destructive commands during
 an active run with a Run it / Refuse question whose safe default
 refuses. Auto model is already the design: the roles pick their models
 through /fusion-config and the supervisor's own model is the session's.
+
+## Update: the doctor learns plugin context (2026-12-12)
+
+The operator's validate round surfaced that the sidecar's doctor warned
+about missing agents on a fresh plugin install: it only looked at the
+workspace's `.claude/agents`. Claude Code exports `CLAUDE_PLUGIN_ROOT`
+to plugin stdio MCP servers, so the sidecar now treats the plugin's own
+agents directory as the primary contribution when launched as the
+plugin, names every source it sees, reports the shipped models
+(executor sonnet, scout haiku) read from the plugin's agent files, and
+keeps the workspace-install warning with its advice actually rendered.
+One open question for the live round: with BOTH the plugin's namespaced
+agents (`fusion-claudecode:fusion-executor`) and workspace
+`.claude/agents` files present, which one a Claude Code session resolves
+for "the fusion-executor subagent" is host behavior — the doctor now
+states it factually (the workspace files carry the configured model)
+rather than guessing.

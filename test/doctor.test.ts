@@ -100,6 +100,17 @@ describe("tools and agents", () => {
 		expect(unavailable.status).toBe("warn");
 		expect(unavailable.fix).toContain("Restart the host or reinstall");
 
+		// An unavailable agent's guided advice renders, not just the id.
+		const missingWithAdvice = healthyById({ ...HEALTHY, agents: { kind: "host-agents", contributionSupported: true, facts: [{ id: "fusion-scout", state: "unavailable", differences: ["run fusion_configure to write it"] }] } }).get("agents")!;
+		expect(missingWithAdvice.status).toBe("warn");
+		expect(missingWithAdvice.detail).toContain("fusion-scout not visible (run fusion_configure to write it)");
+
+		// An available agent can name where its definition lives.
+		const sourced = healthyById({ ...HEALTHY, agents: { kind: "host-agents", contributionSupported: true, facts: [{ id: "fusion-executor", state: "available", sources: ["the plugin's agents/fusion-executor.md (fusion-claudecode:fusion-executor)"] }, { id: "fusion-scout", state: "available" }] } }).get("agents")!;
+		expect(sourced.status).toBe("ok");
+		expect(sourced.detail).toContain("fusion-executor — the plugin's agents/fusion-executor.md (fusion-claudecode:fusion-executor)");
+		expect(sourced.detail).toContain("fusion-scout available");
+
 		const unsupported = healthyById({ ...HEALTHY, agents: { kind: "host-agents", contributionSupported: false, facts: [] } }).get("agents")!;
 		expect(unsupported.status).toBe("warn");
 		expect(unsupported.fix).toContain("legacy agent Markdown");
