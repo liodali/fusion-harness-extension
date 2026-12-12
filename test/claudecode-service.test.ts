@@ -217,6 +217,31 @@ describe("Claude Code sidecar", () => {
 		}
 	});
 
+	test("each role keeps its own model and the plugin's delegation names the agent to launch", async () => {
+		const workspace = await tempWorkspace();
+		const { sidecar } = await sidecarFor(workspace);
+		const previousRoot = process.env.CLAUDE_PLUGIN_ROOT;
+		try {
+			process.env.CLAUDE_PLUGIN_ROOT = process.cwd();
+			await call(sidecar, "fusion_configure", { model: "opus" });
+			await call(sidecar, "fusion_configure", { role: "scout", model: "sonnet" });
+			expect(JSON.parse(await readFile(join(workspace, ".claude", "fusion-config.json"), "utf8"))).toEqual({ executor: "opus", scout: "sonnet" });
+			await expect(readFile(join(workspace, ".claude", "agents", "fusion-executor.md"), "utf8")).rejects.toThrow();
+			expect(await callError(sidecar, "fusion_configure", { model: "claude-opus-5-5" })).toContain("tier name");
+
+			await call(sidecar, "fusion_start", { task: "edit the seed file" });
+			const scout = await call(sidecar, "fusion_scout", { questions: ["where is the seed?"] });
+			expect(scout).toContain('subagent_type "fusion-claudecode:fusion-scout", model "sonnet"');
+			await call(sidecar, "fusion_reconcile", { result: "seed.txt:1" });
+			const delegation = await call(sidecar, "fusion_delegate", { action: "execute", title: "edit", brief: "Change seed.txt." });
+			expect(delegation).toContain('subagent_type "fusion-claudecode:fusion-executor", model "opus"');
+		} finally {
+			if (previousRoot === undefined) delete process.env.CLAUDE_PLUGIN_ROOT;
+			else process.env.CLAUDE_PLUGIN_ROOT = previousRoot;
+			await sidecar.close();
+		}
+	});
+
 	test("the workspace installer writes the MCP entry, agents, and commands without touching other servers", async () => {
 		const workspace = await tempWorkspace();
 		const { writeFile: write } = await import("node:fs/promises");

@@ -318,3 +318,16 @@ agents (`fusion-claudecode:fusion-executor`) and workspace
 for "the fusion-executor subagent" is host behavior — the doctor now
 states it factually (the workspace files carry the configured model)
 rather than guessing.
+
+## Update: the mode switch and per-role models (2026-12-12, v0.4.2)
+
+The output style alone did not make a mode the operator could see or
+switch, and the mod now owns both. `/fusion on|off|takeover` is saved per
+workspace: prompts carry the supervisor instructions and the main
+session's file edits are refused. Executor and scout models are chosen
+separately in `.claude/fusion-config.json` and applied to the agent launch,
+so the plugin no longer writes `.claude/agents` files. That settles the
+open question above: the delegation package names the namespaced agent.
+The mod is no longer only a launcher, since mode and model changes are
+saved by the mod itself; runs are still driven by the supervisor alone.
+

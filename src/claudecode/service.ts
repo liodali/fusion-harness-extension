@@ -57,7 +57,19 @@ export const CLAUDE_MODEL_CHOICES: readonly { modelId: string; label: string; no
 	{ modelId: "haiku", label: "Anthropic Haiku", note: "fast, low cost — the default for the scout and the cheap executor tier" },
 	{ modelId: "sonnet", label: "Anthropic Sonnet", note: "balanced — the default executor tier" },
 	{ modelId: "opus", label: "Anthropic Opus", note: "the heavy executor tier for demanding briefs" },
+	{ modelId: "fable", label: "Anthropic Fable", note: "the largest tier" },
 ];
+
+export type ClaudeRole = "executor" | "scout";
+export type ClaudeRoleModels = Partial<Record<ClaudeRole, WorkerModelConfig>>;
+
+/** The per-workspace role choices. The mod writes the same file, so it is
+ * read on every use and never cached. */
+export const ROLE_CONFIG_PATH = join(".claude", "fusion-config.json");
+const DEFAULT_ROLE_MODELS: Record<ClaudeRole, string> = { executor: "sonnet", scout: "haiku" };
+
+/** The Agent tool's launch option takes tier names only, not full IDs. */
+const isTierName = (modelId: string) => CLAUDE_MODEL_CHOICES.some((choice) => choice.modelId === modelId);
 
 export function validateClaudeModel(value: string): WorkerModelConfig {
 	const modelId = value.trim();
@@ -71,7 +83,6 @@ const RESOLVE_ENTRY = resolveCommandEntry(import.meta.url);
 
 interface SidecarFile {
 	supervisorId: string;
-	model?: WorkerModelConfig;
 }
 
 interface ClaudeRun {
@@ -134,12 +145,36 @@ export async function createClaudeSidecar(fusionVersion: string, deps: ClaudeSid
 		const stored: unknown = JSON.parse(await readFile(statePath, "utf8"));
 		if (typeof stored === "object" && stored !== null && typeof (stored as SidecarFile).supervisorId === "string" && (stored as SidecarFile).supervisorId) sidecarFile = stored as SidecarFile;
 	} catch { /* a missing or unreadable state file starts fresh; ownership keeps the authority. */ }
-	if (sidecarFile.model) { try { sidecarFile.model = validateClaudeModel(sidecarFile.model.modelId); } catch { sidecarFile.model = undefined; } }
 	const persistSidecarFile = async () => { await mkdir(stateRoot, { recursive: true, mode: 0o700 }).catch(() => {}); await writeFile(statePath, JSON.stringify(sidecarFile), { mode: 0o600 }).catch(() => {}); };
 	// The state file is written lazily (first start or configure), never at
 	// boot: a user-scoped sidecar runs in every Claude Code session on the
 	// machine, and merely opening a project must not leave Fusion state
 	// behind. The registry row - not this file - is the run authority.
+
+	const roleConfigPath = join(workspace, ROLE_CONFIG_PATH);
+	/** A missing file or an invalid entry reads as "no choice": the file sits
+	 * in the workspace, so its content is never trusted. */
+	async function readRoleModels(): Promise<ClaudeRoleModels> {
+		const models: ClaudeRoleModels = {};
+		try {
+			const stored = JSON.parse(await readFile(roleConfigPath, "utf8")) as Record<string, unknown>;
+			for (const role of ["executor", "scout"] as const) {
+				const value = stored?.[role];
+				if (typeof value !== "string") continue;
+				try { models[role] = validateClaudeModel(value); } catch { /* ignored */ }
+			}
+		} catch { /* no choices yet */ }
+		return models;
+	}
+
+	/** How the supervisor must launch a role. The plugin's agents are
+	 * namespaced and take the model at launch; a plain sidecar uses the
+	 * workspace agent files, which carry the model. */
+	function launchLine(role: ClaudeRole, model: WorkerModelConfig | undefined): string {
+		const plugin = !!process.env.CLAUDE_PLUGIN_ROOT;
+		const override = plugin && model && isTierName(model.modelId) ? `, model "${model.modelId}"` : "";
+		return `Launch it with the Agent tool: subagent_type "${plugin ? "fusion-claudecode:" : ""}fusion-${role}"${override}.`;
+	}
 
 	const registry = await openWorkspaceRegistry(ownershipRoot);
 	const services = { now: deps.now ?? (() => Date.now()), newRunId: () => randomUUID(), newRequestId: (action: string) => `Fusion ${action} ${randomUUID()}` };
@@ -245,7 +280,8 @@ export async function createClaudeSidecar(fusionVersion: string, deps: ClaudeSid
 			const task = requireString(input, "task", "A task");
 			const controller = run?.controller ?? new FusionController(freshState(), services);
 			controller.start(task);
-			const active: ClaudeRun = run ?? { controller, runId: randomUUID(), adapterData: {}, ...(sidecarFile.model ? { model: sidecarFile.model } : {}) };
+			const models = await readRoleModels();
+			const active: ClaudeRun = run ?? { controller, runId: randomUUID(), adapterData: {}, ...(models.executor ? { model: models.executor } : {}) };
 			if (!active.lease) {
 				try { active.lease = await registry.claim(manifest(active)); }
 				catch (error) {
@@ -258,7 +294,7 @@ export async function createClaudeSidecar(fusionVersion: string, deps: ClaudeSid
 			run = active;
 			await persistSidecarFile();
 			await persist(active);
-			return textResult(`Fusion run ${active.runId} started for this workspace; the workspace is now owned by this session until fusion_reset.\n\nSupervisor protocol to follow for this run:\n\n${buildSupervisorPrompt(task, `the fusion-executor subagent (Claude Code subagent, model ${active.model?.modelId ?? "the configured default"})`)}`);
+			return textResult(`Fusion run ${active.runId} started for this workspace; the workspace is now owned by this session until fusion_reset.\n\nSupervisor protocol to follow for this run:\n\n${buildSupervisorPrompt(task, `the fusion-executor subagent (Claude Code subagent, model ${active.model?.modelId ?? DEFAULT_ROLE_MODELS.executor})`)}`);
 		}),
 		tool("fusion_delegate", "Delegate a decided implementation brief to the Fusion executor. Returns a delegation package: relay its delegation text to the fusion-executor subagent exactly as written, and when the subagent returns, call fusion_reconcile with its final message verbatim. Use action execute once, then up to three revise calls and one final_fix after the acceptance audit.", { type: "object", properties: { action: { type: "string", enum: ["execute", "revise", "final_fix"], description: "The protocol step." }, title: { type: "string", description: "A short title for the delegation." }, brief: { type: "string", description: "The self-contained brief the executor receives; it must stand alone." } }, required: ["action", "title", "brief"] }, async (input) => {
 			const active = ensureRun();
@@ -273,11 +309,12 @@ export async function createClaudeSidecar(fusionVersion: string, deps: ClaudeSid
 			if (!pending) throw new Error("Fusion delegation lost its pending request identity.");
 			if (action === "execute") active.controller.startExecution(active.controller.state.task ?? brief, brief);
 			active.controller.setPhase(action === "execute" ? "executing" : action === "revise" ? "revising" : "finalizing");
+			active.model = (await readRoleModels()).executor;
 			active.before = await snapshotWorkspace(workspace, gitExec);
 			active.awaiting = { kind: "delegation", requestId: pending.requestId };
 			await persist(active);
 			const prompt = active.controller.delegationPrompt(action, brief, action !== "execute");
-			return textResult(`Fusion delegation recorded (request ${pending.requestId}). Relay the delegation text below to the fusion-executor subagent — nothing else, exactly as written.\n\n----- delegation text -----\n${prompt}\n----- end delegation text -----\n\nWhen the subagent returns, call the fusion_reconcile tool with its final message verbatim (including any fenced json report block). If the subagent cannot start or errors out, call fusion_reconcile with a short note of what happened instead.`);
+			return textResult(`Fusion delegation recorded (request ${pending.requestId}). Relay the delegation text below to the fusion-executor subagent — nothing else, exactly as written. ${launchLine("executor", active.model)}\n\n----- delegation text -----\n${prompt}\n----- end delegation text -----\n\nWhen the subagent returns, call the fusion_reconcile tool with its final message verbatim (including any fenced json report block). If the subagent cannot start or errors out, call fusion_reconcile with a short note of what happened instead.`);
 		}),
 		tool("fusion_scout", "Ask the read-only Fusion scout a set of codebase questions. Returns a scout package: relay its questions to the fusion-scout subagent (read-only by its tool allowlist), then call fusion_reconcile with its findings verbatim.", { type: "object", properties: { questions: { type: "array", items: { type: "string" }, description: "Read-only questions about the codebase." } }, required: ["questions"] }, async (input) => {
 			const active = ensureRun();
@@ -290,7 +327,7 @@ export async function createClaudeSidecar(fusionVersion: string, deps: ClaudeSid
 			active.awaiting = { kind: "scout", requestId };
 			active.adapterData = { ...active.adapterData, fusionAwait: active.awaiting };
 			await persist(active);
-			return textResult(`Fusion scout request recorded (${requestId}). Relay the questions below to the fusion-scout subagent — nothing else, exactly as written.\n\n----- scout questions -----\n${buildScoutPrompt(questions)}\n----- end scout questions -----\n\nWhen the subagent returns, call the fusion_reconcile tool with its findings verbatim.`);
+			return textResult(`Fusion scout request recorded (${requestId}). Relay the questions below to the fusion-scout subagent — nothing else, exactly as written. ${launchLine("scout", (await readRoleModels()).scout)}\n\n----- scout questions -----\n${buildScoutPrompt(questions)}\n----- end scout questions -----\n\nWhen the subagent returns, call the fusion_reconcile tool with its findings verbatim.`);
 		}),
 		tool("fusion_reconcile", "Settle the outstanding delegation or scout with the worker's final message. The executor's report block is parsed and its claimed files are verified against the real workspace diff; the persisted record keeps the evidence references.", { type: "object", properties: { result: { type: "string", description: "The worker's final message, verbatim." } }, required: ["result"] }, async (input) => {
 			const active = ensureRun();
@@ -388,7 +425,7 @@ export async function createClaudeSidecar(fusionVersion: string, deps: ClaudeSid
 			// a new submission.
 			const brief = active.controller.state.executorBrief;
 			const prompt = active.controller.delegationPrompt(pending.action, brief ?? "(the retained brief is unavailable)", true);
-			return textResult(`The run retains an outstanding ${pending.action} delegation (request ${pending.requestId}). Reissue it to the fusion-executor subagent with the SAME request identity — never as new work.\n\n----- delegation text -----\n${prompt}\n----- end delegation text -----\n\nWhen the subagent returns, call fusion_reconcile with its final message verbatim.`);
+			return textResult(`The run retains an outstanding ${pending.action} delegation (request ${pending.requestId}). Reissue it to the fusion-executor subagent with the SAME request identity — never as new work. ${launchLine("executor", (await readRoleModels()).executor)}\n\n----- delegation text -----\n${prompt}\n----- end delegation text -----\n\nWhen the subagent returns, call fusion_reconcile with its final message verbatim.`);
 		}),
 		tool("fusion_status", "The run's full state as JSON: protocol phase, pending request, guided recovery with its one recommended next action, and the current model configuration.", { type: "object", properties: {} }, async () => {
 			if (!run) {
@@ -400,17 +437,27 @@ export async function createClaudeSidecar(fusionVersion: string, deps: ClaudeSid
 			}
 			const active = run;
 			const guidance = deriveRecoveryGuidance({ ownership: "own", pending: active.controller.pending, terminal: active.controller.uncertain ? "unprovable" : "none", capabilities: CLAUDE_CAPABILITIES, executed: active.controller.state.executed });
-			return textResult(JSON.stringify({ ...active.controller.state, runId: active.runId, owner: { harness: "claude", supervisorId: sidecarFile.supervisorId, workspace }, workspaceClaimed: !!active.lease, model: active.model, pending: active.controller.pending, awaiting: active.awaiting, lastResult: active.lastResult, stop: active.adapterData.fusionStop, capabilities: CLAUDE_CAPABILITIES, guidedRecovery: recoveryPayload(guidance), nextAction: guidanceLine(guidance, active.runId) }));
+			return textResult(JSON.stringify({ ...active.controller.state, runId: active.runId, owner: { harness: "claude", supervisorId: sidecarFile.supervisorId, workspace }, workspaceClaimed: !!active.lease, model: active.model, models: await readRoleModels(), pending: active.controller.pending, awaiting: active.awaiting, lastResult: active.lastResult, stop: active.adapterData.fusionStop, capabilities: CLAUDE_CAPABILITIES, guidedRecovery: recoveryPayload(guidance), nextAction: guidanceLine(guidance, active.runId) }));
 		}),
-		tool("fusion_configure", "Select the executor and scout model tier for this workspace: haiku (fast, low cost), sonnet (balanced, the default), opus (heavy), or a full claude-* model ID. Writes the fusion-executor and fusion-scout agent definitions with the choice, so the next delegation uses it.", { type: "object", properties: { model: { type: "string", description: "haiku | sonnet | opus | a full claude-* model ID." } }, required: ["model"] }, async (input) => {
-			const model = validateClaudeModel(requireString(input, "model", "A model"));
-			const active = run;
-			if (active && (active.controller.state.executed || active.controller.pending || active.awaiting)) throw new Error("The run already has executor or scout work; the model applies to the next run. Finish and reset first.");
-			sidecarFile.model = model;
-			await persistSidecarFile();
-			if (active) { active.model = model; await persist(active); }
-			const files = await writeClaudeAgents(workspace, model);
-			return textResult(`Fusion executor and scout model configured: anthropic/${model.modelId}. Agent definitions written: ${files.executor}, ${files.scout}. The choice applies to every delegation from the next run (and this one, when no work has started).`);
+		tool("fusion_configure", "Select the model for one Fusion role in this workspace: the executor (default) or the scout. haiku, sonnet, opus, fable, or \"default\" to clear the choice. The next delegation uses it.", { type: "object", properties: { role: { type: "string", enum: ["executor", "scout"], description: "Which role to configure. Defaults to executor." }, model: { type: "string", description: "haiku | sonnet | opus | fable | default. Without the plugin, a full claude-* model ID also works." } }, required: ["model"] }, async (input) => {
+			const role = (typeof input.role === "string" && input.role.trim() ? input.role.trim() : "executor") as ClaudeRole;
+			if (role !== "executor" && role !== "scout") throw new Error(`Invalid role: ${role}. Use executor or scout; the supervisor is the session model (/model).`);
+			const value = requireString(input, "model", "A model");
+			const model = value === "default" ? undefined : validateClaudeModel(value);
+			const plugin = !!process.env.CLAUDE_PLUGIN_ROOT;
+			if (plugin && model && !isTierName(model.modelId)) throw new Error(`The plugin's agents take a tier name at launch (${CLAUDE_MODEL_CHOICES.map((choice) => choice.modelId).join(", ")}), not a full model ID.`);
+			const models = await readRoleModels();
+			if (model) models[role] = model;
+			else delete models[role];
+			await mkdir(dirname(roleConfigPath), { recursive: true });
+			await writeFile(roleConfigPath, `${JSON.stringify({ executor: models.executor?.modelId, scout: models.scout?.modelId })}\n`);
+			if (run && role === "executor") { run.model = model; await persist(run); }
+			let written = "";
+			if (!plugin) {
+				const files = await writeClaudeAgents(workspace, models.executor ?? validateClaudeModel(DEFAULT_ROLE_MODELS.executor), models.scout ?? validateClaudeModel(DEFAULT_ROLE_MODELS.scout));
+				written = ` Agent definitions written: ${files.executor}, ${files.scout}.`;
+			}
+			return textResult(`Fusion ${role} model: ${model ? `anthropic/${model.modelId}` : `${DEFAULT_ROLE_MODELS[role]} (default)`}. Saved to ${roleConfigPath}.${written} The next delegation uses it.`);
 		}),
 		tool("fusion_stats", "The run's protocol counters and honest cost statement. Usage is not observed on this host (settlement is textual), so no token or cost figures are claimed.", { type: "object", properties: {} }, async () => {
 			const active = run;
@@ -433,7 +480,7 @@ export async function createClaudeSidecar(fusionVersion: string, deps: ClaudeSid
 			} else if (owned && owned.manifest.owner.harness === "claude") {
 				conflicts.push(`a claude-owned record exists without an active sidecar run (run ${owned.manifest.runId}); recover in the owning session, or resolve it explicitly`);
 			}
-			const configuredModel = run?.model ?? sidecarFile.model;
+			const models = await readRoleModels();
 			const [shippedExecutor, shippedScout] = await Promise.all([pluginShippedModel("fusion-executor.md"), pluginShippedModel("fusion-scout.md")]);
 			const facts: DoctorFacts = {
 				harness: "claude",
@@ -451,16 +498,15 @@ export async function createClaudeSidecar(fusionVersion: string, deps: ClaudeSid
 				},
 				models: {
 					catalogAvailable: true,
-					facts: [
-						{ role: "executor", label: configuredModel ? `anthropic/${configuredModel.modelId}` : shippedExecutor ? `${shippedExecutor} (the plugin's shipped default)` : "sonnet (the default tier)", inCatalog: true, ...(configuredModel ? {} : { policyNote: "no explicit selection was made; the agent files carry the default" }) },
-						{ role: "scout", label: configuredModel ? `anthropic/${configuredModel.modelId}` : shippedScout ? `${shippedScout} (the plugin's shipped default)` : "sonnet (the default tier)", inCatalog: true, ...(configuredModel ? {} : { policyNote: "no explicit selection was made; the agent files carry the default" }) },
-					],
+					facts: (["executor", "scout"] as const).map((role) => {
+						const chosen = models[role];
+						const shipped = role === "executor" ? shippedExecutor : shippedScout;
+						return { role, label: chosen ? `anthropic/${chosen.modelId}` : shipped ? `${shipped} (the plugin's shipped default)` : `${DEFAULT_ROLE_MODELS[role]} (the default tier)`, inCatalog: true, ...(chosen ? {} : { policyNote: "no explicit selection was made; the agent files carry the default" }) };
+					}),
 					authProbe: "network",
 					authProbeDetail: "Claude Code performs its own auth; the sidecar never probes credentials",
 					note: process.env.CLAUDE_PLUGIN_ROOT
-						? (configuredModel
-							? `a /fusion-config choice writes workspace .claude/agents files carrying anthropic/${configuredModel.modelId} for both roles; the plugin's own agent files keep their shipped defaults`
-							: "the plugin's agent files ship the executor and scout models shown above; the supervisor's model is the Claude Code session's own selection")
+						? "role choices are passed to the plugin's agents at launch; the supervisor's model is the Claude Code session's own selection"
 						: "the supervisor's model is the Claude Code session's own selection; the executor and scout models are the agent-definition files' model field",
 				},
 				backend: { configured: "claude-code sidecar (shape A: native subagent delegation, textual settlement via fusion_reconcile)", capabilities: CLAUDE_CAPABILITIES, available: true, note: "usage is not observed on this host; no token or cost figures are claimed" },
@@ -516,13 +562,13 @@ export function scoutAgentMarkdown(model: WorkerModelConfig): string {
 	].join("\n");
 }
 
-export async function writeClaudeAgents(workspace: string, model: WorkerModelConfig): Promise<{ executor: string; scout: string }> {
+export async function writeClaudeAgents(workspace: string, model: WorkerModelConfig, scoutModel: WorkerModelConfig = model): Promise<{ executor: string; scout: string }> {
 	const directory = join(workspace, ".claude", "agents");
 	await mkdir(directory, { recursive: true });
 	const executor = join(directory, "fusion-executor.md");
 	const scout = join(directory, "fusion-scout.md");
 	await writeFile(executor, executorAgentMarkdown(model));
-	await writeFile(scout, scoutAgentMarkdown(model));
+	await writeFile(scout, scoutAgentMarkdown(scoutModel));
 	return { executor, scout };
 }
 

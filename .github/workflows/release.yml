@@ -1,0 +1,96 @@
+name: Release
+
+# One release for all three hosts. Pushing a signed `v*` tag runs every gate
+# and then publishes the GitHub release:
+#   - Pi: the root tarball, or the Git tag itself
+#   - OpenCode: the dedicated tarball, or the Git tag itself
+#   - Claude Code: the plugin manifest is validated; it installs from this
+#     repository's marketplace, so it has no separate artifact
+# The workflow never creates tags: they are signed by the maintainer.
+on:
+  push:
+    tags:
+      - 'v*'
+  # A dry run: every gate, no publish.
+  workflow_dispatch:
+  # Pull requests only validate the versions and the Claude Code plugin; the
+  # package and native checks already run there (package-opencode.yml).
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  claude:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+      - name: Check that every manifest (and the tag) names one version
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          PLUGIN="$(node -p "require('./.claude-plugin/plugin.json').version")"
+          if [ "$PLUGIN" != "$VERSION" ]; then
+            echo "::error::package.json is $VERSION but .claude-plugin/plugin.json is $PLUGIN"
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match version $VERSION"
+            exit 1
+          fi
+      - name: Validate the Claude Code plugin
+        run: |
+          npm install -g @anthropic-ai/claude-code@2.1.346
+          claude plugin validate .
+
+  verify:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/package-opencode.yml
+
+  publish:
+    needs: [claude, verify]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the packed plugins
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: fusion-opencode-${{ github.sha }}
+          path: dist
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+          cat > notes.md <<EOF
+          ## Install or update
+
+          **Claude Code** (the plugin, from this repository's marketplace)
+
+          \`\`\`
+          /plugin install fusion-claudecode --marketplace $GH_REPO
+          claude plugin update fusion-claudecode@fusion
+          \`\`\`
+
+          **OpenCode**
+
+          \`\`\`sh
+          opencode plugin add 'github:$GH_REPO#$TAG'
+          \`\`\`
+
+          **Pi**
+
+          \`\`\`sh
+          pi install git:github.com/$GH_REPO@$TAG
+          \`\`\`
+
+          The assets are the dedicated OpenCode package, the harness (Pi) package and \`SHA256SUMS\`. Details: [docs/install.md](https://github.com/$GH_REPO/blob/$TAG/docs/install.md).
+          EOF
+          gh release create "$TAG" dist/*.tgz dist/SHA256SUMS \
+            --verify-tag --title "Fusion $TAG" --notes-file notes.md --generate-notes

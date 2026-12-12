@@ -15,7 +15,9 @@ Code's user scope for every surface including the Desktop app's local
 Cowork sessions; v0.3.0 ships the Fusion mod — the live band with GUI
 configuration — making the repository itself a Claude Code plugin;
 v0.4.0 arms the Fusion supervisor mode (a plugin output style) and the
-manual-approve guard for risky commands during active runs. The
+manual-approve guard for risky commands during active runs; v0.4.2 adds
+the Claude Code mode switch and per-role models (the OpenCode and Pi live
+parity gates were not rerun for it). The
 historical 2.3 serve-mode failure remains
 recorded in plan C6; the full evidence trail is below.
 
@@ -765,3 +767,17 @@ set and read the doctor over the wire: 0.4.1,
 shipped defaults, and no fresh-install warning. `claude plugin
 validate` passes. Suite 712 pass / 0 fail, package-load green on the
 packed artifact.
+
+### v0.4.2: the Claude Code Fusion mode and per-role models (2026-12-12)
+
+`/fusion on|off|takeover` arms the mode per workspace: normal prompts carry
+the supervisor instructions and the main session's file edits inside the
+workspace are refused (a guardrail, not a sandbox: `Bash` still writes).
+The executor and scout are configured separately in
+`.claude/fusion-config.json`, and the mod applies the choice to the agent
+launch. Commands that only printed their instruction now submit it.
+Verified by the unit suite, `claude plugin validate`, and one headless
+session in a scratch repository (edit refused; a plain request delegated,
+supervisor on haiku, executor on sonnet). The band was not exercised in a
+terminal. Known: claimed files reported as absolute paths do not match the
+diff evidence.
