@@ -99,6 +99,43 @@ MCP server when prompted** (Claude Code always asks for project-scoped
 servers). `/fusion-doctor` verifies the sidecar; `/fusion-run <task>`
 starts a run and returns the supervisor protocol to follow.
 
+### Every surface at once: user-scope registration
+
+```sh
+bun src/claudecode/install.ts --user
+```
+
+registers the sidecar at Claude Code's **user scope** (through the
+documented `claude mcp add -s user` path), so every Claude Code surface on
+the machine — the CLI, the **Desktop app's local Cowork sessions**, the
+IDE extensions — exposes the fusion tools, with the sidecar resolving its
+workspace from each session's own working directory. Merely opening a
+project writes no Fusion state (the sidecar's state file is created
+lazily on the first run or configure). Agents and slash commands stay
+per-project by design — the model choice belongs to the project — so run
+the workspace install above in each project you actually want to drive
+with Fusion. Undo with `claude mcp remove -s user fusion`.
+
+### The Desktop app (local Cowork sessions)
+
+The Desktop app's local Claude Code sessions run as claude-code processes
+on this machine and load the same files the CLI does, so Fusion works
+there with what you already installed:
+
+1. Run the workspace install (above) into the project.
+2. In the Desktop app, start a Cowork/local session **in that project
+   folder**.
+3. Approve the project MCP server when the session asks, then
+   `/fusion-doctor` and `/fusion-run` exactly as in the CLI.
+
+**Cloud sessions are the honest exception**: the Desktop's "Continue in
+→ cloud" (and any cloud Cowork environment) runs in a container without
+your filesystem, your git, or the ownership registry — a local stdio
+sidecar cannot reach any of them, and Fusion's workspace ownership would
+be a fiction there. Fusion stays local-session-only until a
+remote-hosted sidecar exists as a designed, accepted surface; the docs
+will not imply otherwise.
+
 How the port works, and what it honestly cannot do (also in
 `docs/porting-map-claude-codex.md`):
 
@@ -125,10 +162,10 @@ How the port works, and what it honestly cannot do (also in
 
 ## Installing for OpenCode
 
-### Native Git install (Fusion 0.2.0+, live-accepted OpenCode hosts)
+### Native Git install (Fusion 0.2.1+, live-accepted OpenCode hosts)
 
 ```sh
-opencode plugin add 'github:liodali/fusion-harness-extension#v0.2.0'
+opencode plugin add 'github:liodali/fusion-harness-extension#v0.2.1'
 ```
 
 This installs into OpenCode's global plugin configuration. Restart OpenCode
@@ -136,7 +173,7 @@ in your workspace, then use `/fusion-config` and `/fusion-run <task>`.
 All three agents are registered automatically; no wrapper or Markdown copy
 is needed. Remove any previous Fusion wrapper before enabling the package.
 The referenced release tag must exist on GitHub. To use the development
-branch after these changes are pushed, replace `#v0.2.0` with `#main`.
+branch after these changes are pushed, replace `#v0.2.1` with `#main`.
 
 The Git package preserves its Pi default export and supplies OpenCode through
 `exports["./server"]`, which OpenCode v2.2.5 prefers over `exports["."]`.

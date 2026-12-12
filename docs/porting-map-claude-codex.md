@@ -236,3 +236,23 @@ and the workspace installer. Still open from the plan above: the live
 acceptance round on a real Claude Code host, hook-based subagent
 observation, usage observation, and the Codex port (the sidecar and
 protocol layer are host-neutral and carry over directly).
+
+## Update: the Desktop app's local Cowork sessions (2026-12-12)
+
+The Desktop question resolved better than the original plan's "ops
+surface only": the Desktop app's local Claude Code sessions (Cowork) are
+claude-code processes on the machine and load the same project files the
+CLI does — so Fusion's existing workspace install works there unchanged,
+and a new user-scope registration
+(`bun src/claudecode/install.ts --user`, through the documented
+`claude mcp add -s user` path) exposes the fusion tools on every Claude
+Code surface at once (CLI, Desktop Cowork, IDE extensions), each session
+resolving its own workspace. Two honesty notes shipped with it: the
+sidecar's state file is written lazily (opening a project with a
+user-scoped server leaves no Fusion state behind), and cloud sessions
+("Continue in → cloud", cloud Cowork environments) are explicitly
+unsupported — a container has none of the filesystem, git, or ownership
+registry the sidecar guards, and the docs say so rather than implying
+Desktop cloud is a host. Verified live on the operator's machine: the
+user-scope registration connected (`claude mcp list` health check boots
+the sidecar through the real host path).

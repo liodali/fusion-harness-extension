@@ -136,7 +136,10 @@ export async function createClaudeSidecar(fusionVersion: string, deps: ClaudeSid
 	} catch { /* a missing or unreadable state file starts fresh; ownership keeps the authority. */ }
 	if (sidecarFile.model) { try { sidecarFile.model = validateClaudeModel(sidecarFile.model.modelId); } catch { sidecarFile.model = undefined; } }
 	const persistSidecarFile = async () => { await mkdir(stateRoot, { recursive: true, mode: 0o700 }).catch(() => {}); await writeFile(statePath, JSON.stringify(sidecarFile), { mode: 0o600 }).catch(() => {}); };
-	await persistSidecarFile();
+	// The state file is written lazily (first start or configure), never at
+	// boot: a user-scoped sidecar runs in every Claude Code session on the
+	// machine, and merely opening a project must not leave Fusion state
+	// behind. The registry row - not this file - is the run authority.
 
 	const registry = await openWorkspaceRegistry(ownershipRoot);
 	const services = { now: deps.now ?? (() => Date.now()), newRunId: () => randomUUID(), newRequestId: (action: string) => `Fusion ${action} ${randomUUID()}` };
@@ -237,6 +240,7 @@ export async function createClaudeSidecar(fusionVersion: string, deps: ClaudeSid
 				}
 			}
 			run = active;
+			await persistSidecarFile();
 			await persist(active);
 			return textResult(`Fusion run ${active.runId} started for this workspace; the workspace is now owned by this session until fusion_reset.\n\nSupervisor protocol to follow for this run:\n\n${buildSupervisorPrompt(task, `the fusion-executor subagent (Claude Code subagent, model ${active.model?.modelId ?? "the configured default"})`)}`);
 		}),

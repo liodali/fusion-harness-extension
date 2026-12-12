@@ -41,6 +41,26 @@ export interface InstallResult {
 	entry: string;
 }
 
+/** Register the sidecar at Claude Code's USER scope through the documented
+ * CLI (`claude mcp add -s user fusion -- bun <entry>`): every Claude Code
+ * surface on the machine - the CLI, the Desktop app's local Cowork
+ * sessions, the IDE extensions - then exposes the fusion tools, and the
+ * sidecar resolves its workspace from the session's own working directory
+ * (no FUSION_WORKSPACE pin at this scope). Agents and commands stay
+ * per-project by design: the model choice belongs to the project. */
+export async function registerUserScope(moduleUrl = import.meta.url, exec: (command: string, args: string[]) => Promise<{ stdout: string; stderr: string }> = defaultExec): Promise<string> {
+	const entry = sidecarEntry(moduleUrl);
+	const { stderr } = await exec("claude", ["mcp", "add", "-s", "user", "fusion", "--", "bun", entry]);
+	if (stderr.trim()) throw new Error(stderr.trim());
+	return entry;
+}
+
+async function defaultExec(command: string, args: string[]): Promise<{ stdout: string; stderr: string }> {
+	const { execFile } = await import("node:child_process");
+	const { promisify } = await import("node:util");
+	return promisify(execFile)(command, args);
+}
+
 export async function installClaudeWorkspace(workspace: string, modelInput = "sonnet", moduleUrl = import.meta.url): Promise<InstallResult> {
 	const model = validateClaudeModel(modelInput);
 	const entry = sidecarEntry(moduleUrl);
@@ -68,19 +88,32 @@ export async function installClaudeWorkspace(workspace: string, modelInput = "so
 }
 
 if (import.meta.main) {
-	const [workspace, model] = process.argv.slice(2);
-	if (!workspace) {
-		console.error("Usage: bun src/claudecode/install.ts <workspace> [model]");
+	const userScope = process.argv.slice(2).includes("--user");
+	const positional = process.argv.slice(2).filter((argument) => argument !== "--user");
+	const [workspace, model] = positional;
+	if (!workspace && !userScope) {
+		console.error("Usage: bun src/claudecode/install.ts <workspace> [model] [--user]");
 		console.error("Writes .mcp.json, .claude/agents, and .claude/commands for the Fusion sidecar into the workspace.");
+		console.error("--user (optionally without a workspace) additionally registers the sidecar at Claude Code's user scope,");
+		console.error("so every Claude Code surface on this machine - CLI, the Desktop app's local Cowork sessions, IDE");
+		console.error("extensions - exposes the fusion tools; the sidecar then resolves its workspace per session.");
 		process.exitCode = 2;
 	} else {
 		try {
-			const result = await installClaudeWorkspace(workspace, model);
-			console.log(`Fusion sidecar installed into ${workspace}.`);
-			console.log(`- MCP server entry: ${result.mcpConfig} (bun ${result.entry})`);
-			console.log(`- Agents: ${result.agents.executor}, ${result.agents.scout}`);
-			console.log(`- Commands: ${result.commands.join(", ")}`);
-			console.log("Restart your Claude Code session in the workspace, approve the project MCP server when prompted, and /fusion-run starts a run.");
+			if (userScope) {
+				const entry = await registerUserScope();
+				console.log(`Fusion sidecar registered at Claude Code user scope: claude mcp add -s user fusion -- bun ${entry}`);
+				console.log("Every Claude Code surface on this machine now exposes the fusion tools; agents and commands stay per-project.");
+				console.log("To undo: claude mcp remove -s user fusion");
+			}
+			if (workspace) {
+				const result = await installClaudeWorkspace(workspace, model);
+				console.log(`Fusion sidecar installed into ${workspace}.`);
+				console.log(`- MCP server entry: ${result.mcpConfig} (bun ${result.entry})`);
+				console.log(`- Agents: ${result.agents.executor}, ${result.agents.scout}`);
+				console.log(`- Commands: ${result.commands.join(", ")}`);
+				console.log("Restart your Claude Code session in the workspace, approve the project MCP server when prompted, and /fusion-run starts a run.");
+			}
 		} catch (error) {
 			console.error(error instanceof Error ? error.message : String(error));
 			process.exitCode = 1;
