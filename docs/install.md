@@ -62,6 +62,7 @@ From a checkout of this repository, pick one:
 
 | Way | How |
 | --- | --- |
+| Release tag | `pi install git:github.com/liodali/fusion-harness-extension@v0.4.2` (no checkout; the tag must exist on GitHub) |
 | Local package | `pi install ./` from the package root |
 | One-off | `pi --extension ./src/index.ts` |
 | Project-local development | Launch `pi` from the repository root. After you trust the project, Pi auto-discovers `.pi/extensions/fusion.ts`, which loads `src/index.ts` |
@@ -757,6 +758,7 @@ deliberate move to a known-good version — never a silent ride on main.
 | --- | --- | --- |
 | **Claude Code plugin (marketplace)** | `claude plugin update fusion-claudecode@fusion` in your shell, or `/plugin` → **Installed** → the plugin → **Update now**, or `/plugin` → **Marketplaces** → **Update marketplace** (updates everything from the `fusion` marketplace at once) | next session, or `/reload-plugins` in a running one |
 | **OpenCode global pin** | `opencode plugin add 'github:liodali/fusion-harness-extension#v<new>'` then `opencode plugin remove '...#v<old>'` — the pin moves only when you move it | restart the OpenCode windows (their serve daemons load the plugin at start) |
+| **Pi Git pin** | `pi install git:github.com/liodali/fusion-harness-extension@v<new>` | restart Pi |
 | **Workspace install (`.mcp.json` + agents)** | re-run `bun src/claudecode/install.ts <workspace> [model]` — idempotent, and regenerates the agent files from the current prompts | restart the session in that workspace |
 | **Local-checkout paths (user-scope MCP entry)** | `git pull` — these run the checkout directly, so they float with it | restart the session |
 
@@ -774,6 +776,21 @@ installed — the plugin bundles the same sidecar server. Keep whichever
 one form you prefer: the plugin (updates through the marketplace) or
 the checkout path (floats with `git pull`). To drop the path entry:
 `claude mcp remove -s user fusion`.
+
+### Cutting a release (maintainers)
+
+After the version bump is merged, tag `main` with a signed tag and push it:
+
+```sh
+git tag -s v<version> -m "Fusion <version>: <summary>"
+git push origin v<version>
+```
+
+The `Release` workflow checks that the tag, `package.json` and the plugin
+manifest agree, validates the Claude Code plugin, runs the package and
+OpenCode native gates, then publishes the GitHub release with both tarballs,
+`SHA256SUMS` and the install commands for all three hosts. Run it by hand
+(`gh workflow run release.yml`) for a dry run that publishes nothing.
 
 ## Verifying your install
 
