@@ -236,12 +236,17 @@ function agentsCheck(agents: NonNullable<DoctorFacts["agents"]>): DoctorCheck {
 		const detail = problems.map((agent) => agent.state === "conflict"
 			? `${agent.id} overridden${agent.differences?.length ? ` (${agent.differences.join(", ")})` : ""}`
 			: `${agent.id} not visible${agent.differences?.length ? ` (${agent.differences.join(", ")})` : ""}`).join("; ");
+		// A permissions-only difference usually has no agent file behind it: the
+		// host appends the person's global permission rules to every agent.
+		const onlyPermissions = problems.every((agent) => agent.state === "conflict" && agent.differences?.join() === "permissions");
 		return {
 			id: "agents",
 			title: "Agents",
 			status: "warn",
 			detail: `${detail}. Available: ${facts.filter((agent) => agent.state === "available").map((agent) => agent.id).join(", ") || "none"}.`,
-			fix: facts.some((agent) => agent.state === "conflict")
+			fix: onlyPermissions
+				? "Check the global \"permission\" block in your OpenCode config: its rules are added to every agent, and an allow there lifts Fusion's deny (a read-only scout can regain that tool). Otherwise remove the agent definitions that override Fusion's."
+				: facts.some((agent) => agent.state === "conflict")
 				? "Update or remove the installed agent definitions that override Fusion's (a Markdown/config agent keeps precedence on OpenCode v2.2.5) so the plugin manages them."
 				: "Restart the host or reinstall Fusion's agents (docs/install.md); the first registration replay may not see later contributions.",
 		};
