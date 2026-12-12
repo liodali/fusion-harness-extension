@@ -667,6 +667,33 @@ executor child finished) reproduces live and is recovered by the parity
 fixture via interrupt → `fusion-clean` → reissue. Re-run the opt-in fixtures
 after any upstream restart-delivery change.
 
+## Updating your install
+
+Every release is a signed tag with artifacts, so "update" is always a
+deliberate move to a known-good version — never a silent ride on main.
+
+| Install form | Update | Reload |
+| --- | --- | --- |
+| **Claude Code plugin (marketplace)** | `claude plugin update fusion-claudecode@fusion` in your shell, or `/plugin` → **Installed** → the plugin → **Update now**, or `/plugin` → **Marketplaces** → **Update marketplace** (updates everything from the `fusion` marketplace at once) | next session, or `/reload-plugins` in a running one |
+| **OpenCode global pin** | `opencode plugin add 'github:liodali/fusion-harness-extension#v<new>'` then `opencode plugin remove '...#v<old>'` — the pin moves only when you move it | restart the OpenCode windows (their serve daemons load the plugin at start) |
+| **Workspace install (`.mcp.json` + agents)** | re-run `bun src/claudecode/install.ts <workspace> [model]` — idempotent, and regenerates the agent files from the current prompts | restart the session in that workspace |
+| **Local-checkout paths (user-scope MCP entry)** | `git pull` — these run the checkout directly, so they float with it | restart the session |
+
+Then verify what you are actually running:
+
+- Claude Code: `/fusion-doctor` prints the sidecar's version
+  (`Fusion doctor (claude, 0.4.0)`), and `/plugin` shows the mod's version.
+- OpenCode: `/fusion-doctor` prints `fusion-harness-extension@<version>`.
+- A checkout before trusting it: `claude plugin validate <repo>` prints
+  everything the mod handles and calls.
+
+One housekeeping note: the user-scope `fusion` MCP entry registered by
+v0.2.1's `--user` installer is **redundant** once the plugin is
+installed — the plugin bundles the same sidecar server. Keep whichever
+one form you prefer: the plugin (updates through the marketplace) or
+the checkout path (floats with `git pull`). To drop the path entry:
+`claude mcp remove -s user fusion`.
+
 ## Verifying your install
 
 Model-free (always safe to run):
