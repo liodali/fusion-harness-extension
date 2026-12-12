@@ -45,6 +45,16 @@ export const INSTRUCTIONS = {
 const STATUS_PATH = ".claude/fusion-status.json";
 const STATUS_TTL_MS = 750;
 
+/** The manual-approve surface: commands that destroy state while a Fusion
+ * run owns the workspace. Outside an active run, Claude Code's own
+ * permission flow stays in charge — the guard is the run's approve gate,
+ * not a second global gate. */
+const RISKY_COMMAND = /\brm\s+-rf?\b|\bgit\s+reset\s+--hard\b|\bgit\s+push\b[^|]*--force\b|\bgit\s+clean\b[^|]*-[fxd]|\bchmod\s+-R\b|\bsudo\b/;
+
+export function isRiskyCommand(command) {
+	return typeof command === "string" && RISKY_COMMAND.test(command);
+}
+
 let statusCache = { at: 0, value: undefined, text: undefined };
 let configMenuOpen = false;
 let taskInputOpen = false;
@@ -63,6 +73,12 @@ async function readStatus($) {
 
 function invalidateStatus() {
 	statusCache = { at: 0, value: undefined, text: undefined };
+}
+
+/** Test seam: the snapshot cache is module state; tests (and any future
+ * refresh trigger) reset it through this instead of waiting out the TTL. */
+export function resetStatusCache() {
+	invalidateStatus();
 }
 
 export function register(on) {
@@ -110,6 +126,27 @@ export function register(on) {
 	on("command.run", { command: "fusion-resume" }, async () => instruction(INSTRUCTIONS.resume));
 	on("command.run", { command: "fusion-stop" }, async ($, e) => { try { return { text: INSTRUCTIONS.stop((e.args || "").trim()) }; } catch (error) { return { text: String(error) }; } });
 	on("command.run", { command: "fusion-clean" }, async () => instruction(INSTRUCTIONS.clean));
+
+	// The manual-approve guard: while a Fusion run is active, a risky Bash
+	// command waits for the operator's answer; the safe default is Refuse, so
+	// a dismissed question, an unanswered one, or a headless `claude -p` run
+	// refuses the command. Outside an active run the guard stays out of the
+	// way and Claude Code's own permission flow decides.
+	on("tool.call", { tool: "Bash" }, async ($, e, next) => {
+		try {
+			if (!isRiskyCommand(e.command)) return next(e);
+			const status = await readStatus($);
+			if (!status) return next(e);
+			let answer = "Refuse";
+			try {
+				answer = await $.ui.ask(`Fusion manual approve — run this command? ${e.command}`, ["Run it", "Refuse"]);
+			} catch { /* dismissed, unanswered, or headless: the safe default stands. */ }
+			if (answer !== "Run it") return { deny: "The operator declined this command in the Fusion manual-approve guard. Ask before trying a different approach." };
+			return next(e);
+		} catch (error) {
+			return { deny: `The Fusion manual-approve guard failed and refused the command: ${String(error)}` };
+		}
+	});
 
 	// The band above the prompt.
 	on("ui.render", { component: "AbovePrompt" }, async ($, e, next) => {

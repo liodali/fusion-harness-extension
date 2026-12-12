@@ -289,3 +289,15 @@ turns, the band tree with its buttons, the model picker's submit, the
 task input's submit, honest parsing); the sidecar snapshot has its own
 service tests; `hooks/register.d.ts` declares the mod's contract for the
 TypeScript suite.
+
+## Update: the mode and the guard (2026-12-12)
+
+The operator's ask - fusion as a mode with auto model and manual
+approve, like the OpenCode /fusion agent switch - landed on the two
+mechanisms Claude Code actually offers: the mode is a plugin output
+style (`fusion-claudecode:fusion` in /output-style, the supervisor
+protocol armed as the session's standing behavior), and manual approve
+is the mod's Bash tool.call guard that holds destructive commands during
+an active run with a Run it / Refuse question whose safe default
+refuses. Auto model is already the design: the roles pick their models
+through /fusion-config and the supervisor's own model is the session's.
