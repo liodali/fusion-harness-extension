@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { bandSummary, INSTRUCTIONS, parseStatusSnapshot, register } from "../hooks/register.js";
+import { bandSummary, INSTRUCTIONS, isRiskyCommand, parseStatusSnapshot, register, resetStatusCache } from "../hooks/register.js";
 
 interface Recorded {
 	events: { event: string; matcher: Record<string, unknown> | undefined; handler: (a: unknown, b: unknown, next: (value: unknown) => unknown) => Promise<unknown> }[];
@@ -11,6 +11,7 @@ interface Recorded {
 }
 
 function recordedSetup(statusText?: string) {
+	resetStatusCache();
 	const recorded: Recorded = { events: [], commands: [], promptSubmits: [], toasts: [], reads: [], invalidates: [] };
 	const on = (event: string, matcherOrHandler: Record<string, unknown> | ((a: unknown, b: unknown, next: (value: unknown) => unknown) => Promise<unknown>), maybeHandler?: (a: unknown, b: unknown, next: (value: unknown) => unknown) => Promise<unknown>) => {
 		const handler = maybeHandler ?? (matcherOrHandler as (a: unknown, b: unknown, next: (value: unknown) => unknown) => Promise<unknown>);
@@ -26,6 +27,7 @@ function recordedSetup(statusText?: string) {
 		ui: {
 			invalidate: () => { recorded.invalidates.push(Date.now()); },
 			toast: (text: string) => { recorded.toasts.push(text); },
+			ask: async (question: string): Promise<string> => { recorded.toasts.push(`ask: ${question}`); return "Refuse"; },
 			resolve: () => ({
 				Box: (props: Record<string, unknown>) => ({ kind: "Box", ...props }),
 				Text: (props: Record<string, unknown>) => ({ kind: "Text", ...props }),
@@ -153,5 +155,77 @@ describe("the Fusion mod", () => {
 		expect(parseStatusSnapshot({ runId: "" })).toBeUndefined();
 		expect(bandSummary(undefined)).toBe("Fusion: no run in this workspace");
 		expect(bandSummary(parseStatusSnapshot(JSON.parse(snapshot)))).toContain("Fusion: executing · run run-1234");
+	});
+
+	test("the manual-approve guard holds risky commands only during an active run", async () => {
+		const guardSetup = (options: { statusText?: string; answer?: string | Error }) => {
+			const setup = recordedSetup(options.statusText);
+			const asked: string[] = [];
+			const nextCalls: unknown[] = [];
+			setup.$.ui.ask = async (question: string) => {
+				asked.push(question);
+				if (options.answer instanceof Error) throw options.answer;
+				return options.answer ?? "Refuse";
+			};
+			const guard = setup.recorded.events.find((entry) => entry.event === "tool.call" && (entry.matcher as { tool: string } | undefined)?.tool === "Bash")!;
+			const run = (command: string) => guard.handler(setup.$, { command }, (value: unknown) => { nextCalls.push(value); return value; });
+			return { asked, nextCalls, run };
+		};
+
+		const risky = "rm -rf build";
+		const safe = "ls -la";
+
+		// A risky command during an active run asks, and only Run it proceeds.
+		const refused = guardSetup({ statusText: snapshot, answer: "Refuse" });
+		const denied = (await refused.run(risky)) as { deny: string };
+		expect(refused.asked).toHaveLength(1);
+		expect(refused.asked[0]).toContain("Fusion manual approve");
+		expect(denied.deny).toContain("declined this command");
+		expect(refused.nextCalls).toHaveLength(0);
+
+		const approved = guardSetup({ statusText: snapshot, answer: "Run it" });
+		await approved.run(risky);
+		expect(approved.nextCalls).toHaveLength(1);
+
+		// A dismissed or unanswered question keeps the safe default.
+		const dismissed = guardSetup({ statusText: snapshot, answer: new Error("dismissed") });
+		expect(((await dismissed.run(risky)) as { deny: string }).deny).toContain("declined");
+
+		// Safe commands never ask, and risky commands outside a run stay with
+		// Claude Code's own permission flow.
+		const safeRun = guardSetup({ statusText: snapshot, answer: "Refuse" });
+		await safeRun.run(safe);
+		expect(safeRun.asked).toHaveLength(0);
+		expect(safeRun.nextCalls).toHaveLength(1);
+
+		const outsideRun = guardSetup({ statusText: undefined, answer: "Refuse" });
+		await outsideRun.run(risky);
+		expect(outsideRun.asked).toHaveLength(0);
+		expect(outsideRun.nextCalls).toHaveLength(1);
+	});
+
+	test("isRiskyCommand matches the destructive patterns and nothing else", () => {
+		for (const command of ["rm -rf build", "rm -r build", "git reset --hard origin/main", "git push origin main --force", "git clean -fd", "chmod -R 777 .", "sudo make install"]) expect(isRiskyCommand(command)).toBe(true);
+		for (const command of ["rm build", "git reset --soft HEAD~1", "git push origin main", "git status", "chmod +x script.sh", "ls -la"]) expect(isRiskyCommand(command)).toBe(false);
+	});
+
+	test("the Fusion mode ships as a plugin output style with the protocol armed", async () => {
+		const { readFile } = await import("node:fs/promises");
+		const style = await readFile("output-styles/fusion.md", "utf8");
+		expect(style).toContain("name: fusion");
+		expect(style).toContain("description:");
+		expect(style).toContain("You are the Fusion supervisor");
+		expect(style).toContain("fusion_delegate");
+		expect(style).toContain("fusion_reconcile");
+		expect(style).toContain("fusion_reset");
+		expect(style).toContain("/fusion-config");
+	});
+});
+
+describe("the Fusion mod (guard registration detail)", () => {
+	test("the Bash guard is registered alongside the other hooks", () => {
+		const { recorded } = recordedSetup();
+		const guard = recorded.events.find((entry) => entry.event === "tool.call");
+		expect(guard?.matcher).toEqual({ tool: "Bash" });
 	});
 });

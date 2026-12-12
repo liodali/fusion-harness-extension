@@ -1,6 +1,6 @@
 # Pi SDK 1.6.0 / OpenCode plugin SDK alignment (2.3.2 → 2.4.1)
 
-Status: **complete for v0.3.0** (2026-12-12). The installed-package parity
+Status: **complete for v0.4.0** (2026-12-12). The installed-package parity
 gate passed on the pinned OpenCode **2.4.1** host and on the operator's
 installed CLI, and Pi parity passed on 1.6.0; the supported-host
 declaration is final: **OpenCode v2.2.3 – v2.2.5 and v2.4.1 – v2.4.2**
@@ -13,7 +13,9 @@ dead-end refusal costly); v0.2.0 adds the Claude Code sidecar host
 (slice 1 of the porting map); v0.2.1 registers the sidecar at Claude
 Code's user scope for every surface including the Desktop app's local
 Cowork sessions; v0.3.0 ships the Fusion mod — the live band with GUI
-configuration — making the repository itself a Claude Code plugin. The
+configuration — making the repository itself a Claude Code plugin;
+v0.4.0 arms the Fusion supervisor mode (a plugin output style) and the
+manual-approve guard for risky commands during active runs. The
 historical 2.3 serve-mode failure remains
 recorded in plan C6; the full evidence trail is below.
 
@@ -677,3 +679,39 @@ mod's contract for the TypeScript suite. Full suite 706 pass / 0 fail,
 smoke and package-load green on the packed artifact. Open: the live
 round on the operator's Claude Code and Desktop hosts - the plugin
 install, the band's look, and a real delegated run.
+
+### v0.4.0: the Fusion mode and the manual-approve guard (2026-12-12)
+
+The OpenCode /fusion experience, ported: a selectable MODE that arms the
+supervisor protocol, and a manual-approve gate for the risky commands of
+an active run.
+
+- **The Fusion mode** ships as a plugin output style
+  (`output-styles/fusion.md`, appearing in /output-style as
+  `fusion-claudecode:fusion` — verified in claude plugin validate's
+  listing). Selecting it makes the session the Fusion supervisor: runs
+  own the workspace, implementation goes through fusion_delegate to
+  the fusion-executor subagent, every delegation settles through
+  fusion_reconcile, unsettled work follows the guided recovery, and
+  models are Fusion's to manage through /fusion-config (auto model).
+  The mode draws nothing new — it changes behavior, and the docs say
+  plain conversation stays outside the protocol.
+- **The manual-approve guard** is the mod's new tool.call hook on Bash:
+  while a Fusion run is active, a destructive command (rm -rf, hard
+  resets, force pushes, git clean -[fxd], chmod -R, sudo) is held with
+  $.ui.ask and proceeds only on an explicit "Run it" — the safe
+  default refuses, so a dismissed question, an unanswered one, or a
+  headless claude -p run never lets the command through. Outside an
+  active run the guard stays out of the way: Claude Code's own
+  permission flow decides. This is the run's approve surface, not a
+  second global gate.
+
+Verification: claude plugin validate passes with the guard hook and the
+output style in the listing; four new unit tests pin the guard (refuse
+default, explicit approval proceeds, dismissed/unanswered refuse, no
+asking outside runs or for safe commands) and the risky-pattern table;
+the mode file is pinned by content. Suite 710 pass / 0 fail, package-
+load green on the packed artifact. Open: the live round on the
+operator's Claude Code and Desktop hosts, which now covers the mode
+selection (/output-style fusion-claudecode:fusion) and a risky command
+during a run.
