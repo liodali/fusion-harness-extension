@@ -62,7 +62,7 @@ From a checkout of this repository, pick one:
 
 | Way | How |
 | --- | --- |
-| Release tag | `pi install git:github.com/liodali/fusion-harness-extension@v0.4.2` (no checkout; the tag must exist on GitHub) |
+| Release tag | `pi install git:github.com/liodali/fusion-harness-extension@v0.4.3` (no checkout; the tag must exist on GitHub) |
 | Local package | `pi install ./` from the package root |
 | One-off | `pi --extension ./src/index.ts` |
 | Project-local development | Launch `pi` from the repository root. After you trust the project, Pi auto-discovers `.pi/extensions/fusion.ts`, which loads `src/index.ts` |
@@ -121,21 +121,34 @@ by the mod itself, with no model turn. The band draws in the terminal, the **Des
 tab**, and the VS Code extension; where nothing draws (`claude -p`, the
 Agent SDK), the commands still answer with text.
 
-The executor ships on **sonnet** and the scout on **haiku**. Set each one
-separately (the supervisor is the session model, set with `/model`):
+Each role has its own model and reasoning effort:
+
+| Role | Default | Applied |
+| --- | --- | --- |
+| supervisor | `opus`, `low` | to the main session's requests while Fusion mode is on |
+| executor | `sonnet`, `xhigh` | when the agent launches |
+| scout | `haiku` | when the agent launches |
 
 ```text
-/fusion-config executor opus
-/fusion-config scout haiku
+/fusion-config supervisor opus low
+/fusion-config executor sonnet xhigh
+/fusion-config executor high
+/fusion-config supervisor session
 /fusion-config executor default
 ```
 
-A model without a role means the executor. The choices are `haiku`,
-`sonnet`, `opus` and `fable`; they are saved in
-`.claude/fusion-config.json` and applied when the plugin launches the agent.
-Without the plugin, `fusion_configure` writes them into `.claude/agents`
-instead and also accepts a full `claude-*` ID. `/fusion-doctor` reports the
-model of each role.
+Without a role, the choice is the executor's. The models are `haiku`,
+`sonnet`, `opus` and `fable`; the efforts `low`, `medium`, `high`, `xhigh` and
+`max` (`haiku` is sent none). `supervisor session` keeps your `/model`
+selection; otherwise the configured supervisor wins over `/model` while the
+mode is on, although Claude Code still displays the session's model. Choices
+are saved in `.claude/fusion-config.json`. A `CLAUDE_CODE_EFFORT_LEVEL`
+environment variable overrides the agents' effort.
+
+Without the plugin, `fusion_configure` writes the executor's and scout's
+choices into `.claude/agents` instead and also accepts a full `claude-*` ID;
+the supervisor stays on `/model`. `/fusion-doctor` reports the model of each
+role.
 
 ### The Fusion mode and the approve guard
 
@@ -146,6 +159,9 @@ Mods need **Claude Code CLI 2.1.287+**.
 
 - Your normal requests carry the supervisor instructions; no `/fusion-run`
   is needed.
+- The main session runs the supervisor's model and effort.
+- `fusion on` shows beside the permission mode.
+- The input box's lines turn red (see below).
 - The main session's `Edit`, `Write` and `NotebookEdit` calls inside the
   workspace are refused. The executor's are not.
 - `/fusion takeover` lets the supervisor edit directly, until `/fusion on`
@@ -154,14 +170,22 @@ Mods need **Claude Code CLI 2.1.287+**.
 This is a guardrail, not a sandbox: `Bash` and other subagents can still
 write files.
 
+**The red input box** works in the terminal with a custom theme. The mod sets
+`promptBorder` and `promptBorderShimmer` in your active
+`~/.claude/themes/<name>.json`, and restores the file on `/fusion off` or when
+the session ends. The theme file is shared, so other open sessions using it
+turn red too. With a built-in theme, the mod writes a `Fusion` theme: pick it
+once in `/theme`, then run `/fusion on`. If a session is killed and the lines
+stay red, `/fusion off` restores them. The Desktop app has no such lines; it
+shows the `fusion on` label.
+
 The `fusion-claudecode:fusion` output style states the same protocol without
 the block on edits:
 
 - A run owns the workspace.
 - Implementation goes through `fusion_delegate` to the executor subagent.
 - Every delegation settles through `fusion_reconcile`.
-- The executor and scout each run their `/fusion-config` model. The
-  session's own model stays yours.
+- Each role runs its `/fusion-config` model and effort.
 
 While a run is active, the guard holds these Bash commands for a **Run it /
 Refuse** answer. A dismissed or unanswered question refuses.
@@ -270,7 +294,7 @@ How the port works, and what it honestly cannot do (also in
 ### Native Git install (Fusion 0.4.1+, live-accepted OpenCode hosts)
 
 ```sh
-opencode plugin add 'github:liodali/fusion-harness-extension#v0.4.2'
+opencode plugin add 'github:liodali/fusion-harness-extension#v0.4.3'
 ```
 
 This installs into OpenCode's global plugin configuration. Restart OpenCode
@@ -278,7 +302,7 @@ in your workspace, then use `/fusion-config` and `/fusion-run <task>`.
 All three agents are registered automatically; no wrapper or Markdown copy
 is needed. Remove any previous Fusion wrapper before enabling the package.
 The referenced release tag must exist on GitHub. To use the development
-branch after these changes are pushed, replace `#v0.4.2` with `#main`.
+branch after these changes are pushed, replace `#v0.4.3` with `#main`.
 
 The Git package preserves its Pi default export and supplies OpenCode through
 `exports["./server"]`, which OpenCode v2.2.5 prefers over `exports["."]`.
@@ -765,7 +789,7 @@ deliberate move to a known-good version — never a silent ride on main.
 Then verify what you are actually running:
 
 - Claude Code: `/fusion-doctor` prints the sidecar's version
-  (`Fusion doctor (claude, 0.4.2)`), and `/plugin` shows the mod's version.
+  (`Fusion doctor (claude, 0.4.3)`), and `/plugin` shows the mod's version.
 - OpenCode: `/fusion-doctor` prints `fusion-harness-extension@<version>`.
 - A checkout before trusting it: `claude plugin validate <repo>` prints
   everything the mod handles and calls.

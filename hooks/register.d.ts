@@ -33,6 +33,9 @@ export interface ModHookContext {
 	command: { register: (definition: { name: string; description: string; argumentHint?: string; immediate?: boolean }) => Promise<void> };
 	fs: { read: (path: string) => Promise<string>; write: (path: string, data: string) => Promise<void>; exists: (path: string) => Promise<boolean> };
 	session: { root: () => Promise<string>; model: () => Promise<string> };
+	config: { list: () => Promise<{ key: string; value: unknown }[]> };
+	store: { get: (key: string) => Promise<unknown>; set: (key: string, value: unknown) => Promise<void> };
+	env: { get: (name: string) => Promise<string | undefined> };
 	prompt: { submit: (submission: { text: string; asUser?: boolean }) => Promise<unknown> };
 	ui: {
 		invalidate: (component: string) => void;
@@ -42,12 +45,23 @@ export interface ModHookContext {
 	};
 }
 
+export type Role = "supervisor" | "executor" | "scout";
+export interface RoleConfig {
+	models: Partial<Record<Role, string>>;
+	efforts: Partial<Record<Role, string>>;
+}
+export const ROLES: Role[];
 export const MODELS: string[];
-export const DEFAULT_MODELS: { executor: string; scout: string };
+export const EFFORTS: string[];
+export const DEFAULT_MODELS: Record<Role, string>;
+export const DEFAULT_EFFORTS: { supervisor: string; executor: string };
 export const MODE_CONTEXT: string;
-export function parseRoleModels(value: unknown): { executor?: string; scout?: string };
-export function parseConfigArgs(args: string): { role: "executor" | "scout"; model: string } | undefined;
-export function roleLine(models: { executor?: string; scout?: string }): string;
+export function redTheme(source: { overrides?: Record<string, string> } & Record<string, unknown>): { overrides: Record<string, string> } & Record<string, unknown>;
+export function unpaintedTheme(current: string, painted: { original: string; written: string }): string;
+export function parseRoleConfig(value: unknown): RoleConfig;
+export function roleChoice(config: RoleConfig, role: Role): { model: string; effort?: string };
+export function parseConfigArgs(args: string): { role: Role; model?: string; effort?: string; reset?: boolean } | undefined;
+export function roleLine(config: RoleConfig): string;
 export function isInside(root: string, path: string): boolean;
 
 /** The manual-approve surface: commands that destroy state while a Fusion

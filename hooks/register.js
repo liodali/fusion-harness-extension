@@ -8,8 +8,13 @@
 // - Buttons and commands never bypass the protocol: anything that touches a
 //   run submits a prompt, so the supervisor (this session) stays the one
 //   calling the fusion tools and following the guided recovery.
-// - The mod owns two small workspace files: the role models (shared with the
-//   sidecar) and the mode switch. Changing either needs no model turn.
+// - The mod owns two small workspace files: the role models and efforts
+//   (shared with the sidecar) and the mode switch. Changing either needs no
+//   model turn.
+// - While the mode is on it also turns the input box red by changing two
+//   colors in the person's active custom theme file, which Claude Code
+//   reloads live, and puts the file back afterwards. A mod cannot select a
+//   custom theme itself, so built-in themes need one /theme pick first.
 // - Every host is respected: where nothing draws (claude -p, the SDK),
 //   the commands still answer with text.
 
@@ -39,28 +44,77 @@ export const INSTRUCTIONS = {
 	clean: `Use the fusion_reset tool and relay its output verbatim; if it refuses, follow the guided recovery in its refusal exactly.`,
 };
 
+export const ROLES = ["supervisor", "executor", "scout"];
 export const MODELS = ["haiku", "sonnet", "opus", "fable"];
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 /** What the plugin's agent files carry; a test keeps these in step. */
-export const DEFAULT_MODELS = { executor: "sonnet", scout: "haiku" };
+export const DEFAULT_MODELS = { supervisor: "opus", executor: "sonnet", scout: "haiku" };
+export const DEFAULT_EFFORTS = { supervisor: "low", executor: "xhigh" };
 
-export function parseRoleModels(value) {
-	const models = {};
-	for (const role of ["executor", "scout"]) if (MODELS.includes(value?.[role])) models[role] = value[role];
-	return models;
+/** "session" leaves the supervisor on the /model selection. */
+const modelsFor = (role) => (role === "supervisor" ? [...MODELS, "session"] : MODELS);
+
+export function parseRoleConfig(value) {
+	const config = { models: {}, efforts: {} };
+	for (const role of ROLES) {
+		if (modelsFor(role).includes(value?.[role])) config.models[role] = value[role];
+		if (EFFORTS.includes(value?.effort?.[role])) config.efforts[role] = value.effort[role];
+	}
+	return config;
 }
 
-/** `/fusion-config [executor|scout] <model|default>`; a bare model means the
- * executor. Undefined for anything else. */
+/** The choice for a role, falling back to the shipped default. */
+export function roleChoice(config, role) {
+	return { model: config.models[role] || DEFAULT_MODELS[role], effort: config.efforts[role] || DEFAULT_EFFORTS[role] };
+}
+
+/** `/fusion-config [supervisor|executor|scout] [model] [effort]`, or `default`
+ * to clear the role; no role means the executor. Undefined for anything else. */
 export function parseConfigArgs(args) {
 	const words = String(args || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
-	const role = words[0] === "executor" || words[0] === "scout" ? words.shift() : "executor";
-	const [model] = words;
-	if (words.length !== 1 || (model !== "default" && !MODELS.includes(model))) return undefined;
-	return { role, model };
+	const role = ROLES.includes(words[0]) ? words.shift() : "executor";
+	if (words.length === 1 && words[0] === "default") return { role, reset: true };
+	const choice = { role };
+	for (const word of words) {
+		if (!choice.model && modelsFor(role).includes(word)) choice.model = word;
+		else if (!choice.effort && EFFORTS.includes(word)) choice.effort = word;
+		else return undefined;
+	}
+	return choice.model || choice.effort ? choice : undefined;
 }
 
-export function roleLine(models) {
-	return `exec ${models.executor || DEFAULT_MODELS.executor} · scout ${models.scout || DEFAULT_MODELS.scout}`;
+const describeRole = (config, role) => {
+	const { model, effort } = roleChoice(config, role);
+	if (model === "session") return "session model";
+	return effort && model !== "haiku" ? `${model}/${effort}` : model;
+};
+
+export function roleLine(config) {
+	return `sup ${describeRole(config, "supervisor")} · exec ${describeRole(config, "executor")} · scout ${describeRole(config, "scout")}`;
+}
+
+// ----- The red input box. -----
+
+const RED_BORDER = { promptBorder: "#ff4d4f", promptBorderShimmer: "#ff8a8c" };
+const BUILTIN_THEMES = ["dark", "light", "dark-daltonized", "light-daltonized", "dark-ansi", "light-ansi"];
+
+/** The theme with only the input box's lines changed. */
+export function redTheme(source) {
+	return { ...source, overrides: { ...(source?.overrides ?? {}), ...RED_BORDER } };
+}
+
+/** The painted file with the person's colors back: the original text, or, if
+ * the file was edited meanwhile, that edit with only the two colors undone. */
+export function unpaintedTheme(current, painted) {
+	if (current === painted.written) return painted.original;
+	const theme = JSON.parse(current);
+	const before = JSON.parse(painted.original).overrides ?? {};
+	const overrides = { ...(theme.overrides ?? {}) };
+	for (const key of Object.keys(RED_BORDER)) {
+		if (before[key] === undefined) delete overrides[key];
+		else overrides[key] = before[key];
+	}
+	return `${JSON.stringify({ ...theme, overrides }, null, 2)}\n`;
 }
 
 export const MODE_CONTEXT = "Fusion mode is ON in this workspace. For any request that changes files here, you are the Fusion supervisor, not the implementer: call fusion_start with the request (unless a run is already active), follow the protocol it returns, delegate the implementation with fusion_delegate, settle it with fusion_reconcile, and call fusion_reset when the work is done. Your own Edit and Write calls in this workspace are refused. Questions and read-only requests need no run: just answer them.";
@@ -85,6 +139,7 @@ const STATUS_PATH = ".claude/fusion-status.json";
 const CONFIG_PATH = ".claude/fusion-config.json";
 const MODE_PATH = ".claude/fusion-mode.json";
 const STATUS_TTL_MS = 750;
+const PAINTED_KEY = "paintedTheme";
 
 /** The manual-approve surface: commands that destroy state while a Fusion
  * run owns the workspace. Outside an active run, Claude Code's own
@@ -103,6 +158,8 @@ let menuRole = "executor";
  * the safe direction. */
 let takeover = false;
 let taskInputOpen = false;
+/** False under `claude -p` and the SDK, which have no input box to color. */
+let interactive = true;
 
 /** The sidecar's workspace is the git top level, so look upward for it. */
 async function workspaceRoot($) {
@@ -123,34 +180,75 @@ async function writeJson($, path, value) {
 	await $.fs.write(`${await workspaceRoot($)}/${path}`, `${JSON.stringify(value)}\n`);
 }
 
-const readModels = async ($) => parseRoleModels(await readJson($, CONFIG_PATH));
+const readConfig = async ($) => parseRoleConfig(await readJson($, CONFIG_PATH));
 const isModeOn = async ($) => (await readJson($, MODE_PATH))?.on === true;
 
-async function setModel($, role, model) {
-	const models = await readModels($);
-	if (model === "default") delete models[role];
-	else models[role] = model;
-	await writeJson($, CONFIG_PATH, models);
-	return models;
+async function saveChoice($, { role, model, effort, reset }) {
+	const config = await readConfig($);
+	if (reset) { delete config.models[role]; delete config.efforts[role]; }
+	if (model) config.models[role] = model;
+	if (effort) config.efforts[role] = effort;
+	await writeJson($, CONFIG_PATH, { ...config.models, ...(Object.keys(config.efforts).length ? { effort: config.efforts } : {}) });
+}
+
+async function unpaint($, painted) {
+	await $.fs.write(painted.path, unpaintedTheme(await $.fs.read(painted.path), painted));
+	await $.store.set(PAINTED_KEY, null);
+}
+
+/** Turns the input box red while the mode is on. The theme file is user-wide,
+ * so what it held is remembered in the store, across sessions. A failure
+ * costs the color only, never the mode. */
+async function paintInput($, red) {
+	try {
+		if (!interactive) return;
+		const painted = await $.store.get(PAINTED_KEY);
+		if (!red) { if (painted) await unpaint($, painted); return; }
+		const current = String((await $.config.list()).find((row) => row.key === "theme")?.value);
+		const slug = /^custom:([\w-]+)$/.exec(current)?.[1];
+		if (painted) {
+			if (painted.slug === slug) return;
+			await unpaint($, painted);
+		}
+		const themes = `${(await $.env.get("CLAUDE_CONFIG_DIR")) || `${await $.env.get("HOME")}/.claude`}/themes`;
+		if (!slug) {
+			const starter = `${themes}/fusion.json`;
+			if (!(await $.fs.exists(starter))) await $.fs.write(starter, `${JSON.stringify({ name: "Fusion", base: BUILTIN_THEMES.includes(current) ? current : "dark", overrides: {} }, null, 2)}\n`);
+			$.ui.toast("Fusion: for a red input box, pick the Fusion theme once in /theme, then run /fusion on");
+			return;
+		}
+		const path = `${themes}/${slug}.json`;
+		const original = await $.fs.read(path);
+		const written = `${JSON.stringify(redTheme(JSON.parse(original)), null, 2)}\n`;
+		await $.store.set(PAINTED_KEY, { slug, path, original, written });
+		await $.fs.write(path, written);
+	} catch (error) {
+		$.ui.toast(`Fusion: the input color was not changed (${String(error)})`);
+	}
 }
 
 async function setMode($, enabled) {
 	takeover = false;
 	await writeJson($, MODE_PATH, { on: enabled });
+	await paintInput($, enabled);
 }
 
 async function fusionScreen($) {
-	const models = await readModels($);
+	const config = await readConfig($);
 	const enabled = await isModeOn($);
-	const row = (role) => `  ${role.padEnd(11)} ${models[role] || `${DEFAULT_MODELS[role]} (default)`}`;
+	const row = (role) => {
+		const isDefault = !config.models[role] && !config.efforts[role];
+		return `  ${role.padEnd(11)} ${describeRole(config, role)}${isDefault ? " (default)" : ""}`;
+	};
 	return [
 		`Fusion mode: ${enabled ? "ON" : "OFF"}${enabled && takeover ? " (takeover: direct edits allowed)" : ""}`,
-		`  supervisor  ${await $.session.model()} (change with /model)`,
+		row("supervisor"),
 		row("executor"),
 		row("scout"),
 		"",
 		"/fusion on | off | takeover",
-		`/fusion-config executor|scout ${MODELS.join("|")}|default`,
+		`/fusion-config supervisor|executor|scout [${MODELS.join("|")}] [${EFFORTS.join("|")}] | default`,
+		`The supervisor's choice applies while the mode is on (session model: ${await $.session.model()}; "supervisor session" keeps it).`,
 	].join("\n");
 }
 
@@ -178,6 +276,7 @@ export function resetStatusCache() {
 	taskInputOpen = false;
 	menuRole = "executor";
 	takeover = false;
+	interactive = true;
 }
 
 const argsOf = (e) => (e.args || "").trim();
@@ -206,12 +305,44 @@ export function register(on) {
 		try { await $.command.register({ name: "fusion", description: "Turn Fusion mode on or off and show the roles", argumentHint: "[on|off|takeover]", immediate: true }); } catch {}
 		try { await $.command.register({ name: "fusion-run", description: "Start a Fusion run with the given task", argumentHint: "<task>" }); } catch {}
 		try { await $.command.register({ name: "fusion-status", description: "Show the Fusion run status (read from the sidecar's snapshot)", immediate: true }); } catch {}
-		try { await $.command.register({ name: "fusion-config", description: "Choose the executor or scout model", argumentHint: "[executor|scout] [model|default]", immediate: true }); } catch {}
+		try { await $.command.register({ name: "fusion-config", description: "Choose a Fusion role's model and effort", argumentHint: "[supervisor|executor|scout] [model] [effort]", immediate: true }); } catch {}
 		try { await $.command.register({ name: "fusion-doctor", description: "Diagnose the Fusion sidecar (read-only)" }); } catch {}
 		try { await $.command.register({ name: "fusion-resume", description: "Report the retained run and reissue an outstanding delegation" }); } catch {}
 		try { await $.command.register({ name: "fusion-stop", description: "Stop the outstanding Fusion delegation or scout", argumentHint: "[reason]", immediate: true }); } catch {}
 		try { await $.command.register({ name: "fusion-clean", description: "Finish the run and release workspace ownership" }); } catch {}
+		interactive = e.isInteractive !== false;
+		try { if (await isModeOn($)) await paintInput($, true); } catch {}
 		return next(e);
+	});
+
+	// The red color is user-wide; it does not outlive a Fusion mode session.
+	on("session.end", async ($, e, next) => {
+		try { if (await isModeOn($)) await paintInput($, false); } catch {}
+		return next(e);
+	});
+
+	// While the mode is on, the main loop's requests run the supervisor's
+	// model and effort. Subagents carry an agentId and are left alone.
+	on("turn.step", async function* ($, e, next) {
+		let request = e;
+		try {
+			if (!e.agentId && (await isModeOn($))) {
+				const { model, effort } = roleChoice(await readConfig($), "supervisor");
+				if (model !== "session") request = { ...e, model, ...(model === "haiku" ? {} : { effort }) };
+			}
+		} catch {}
+		return yield* next(request);
+	});
+
+	// "fusion on" beside the permission mode: the hint line in the terminal,
+	// the footer's mode labels where there is no such line.
+	on("ui.render", { component: "PromptHint" }, async ($, e, next) => {
+		if (e.surface !== "terminal" || !(await isModeOn($))) return next(e);
+		return next({ ...e, props: { ...e.props, tail: takeover ? "fusion takeover" : "fusion on" } });
+	});
+	on("ui.render", { component: "SessionMode" }, async ($, e, next) => {
+		if (e.surface === "terminal" || !(await isModeOn($))) return next(e);
+		return next({ ...e, props: { ...e.props, modes: [...e.props.modes, takeover ? "fusion takeover" : "fusion on"] } });
 	});
 
 	// A command's `text` is only printed. Work for the model is submitted as a
@@ -230,15 +361,15 @@ export function register(on) {
 		try {
 			if (argsOf(e)) {
 				const choice = parseConfigArgs(argsOf(e));
-				if (!choice) return shown(`Use /fusion-config [executor|scout] <${MODELS.join("|")}|default>.`);
-				await setModel($, choice.role, choice.model);
+				if (!choice) return shown(`Use /fusion-config [supervisor|executor|scout] [${MODELS.join("|")}] [${EFFORTS.join("|")}], or a role then default.`);
+				await saveChoice($, choice);
 				$.ui.invalidate("ui.render");
 			}
 			return shown(await fusionScreen($));
 		} catch (error) { return shown(String(error)); }
 	});
 	on("command.run", { command: "fusion-status" }, async ($) => {
-		try { return shown(`${bandSummary(await readStatus($))} · ${roleLine(await readModels($))}`); } catch (error) { return shown(String(error)); }
+		try { return shown(`${bandSummary(await readStatus($))} · ${roleLine(await readConfig($))}`); } catch (error) { return shown(String(error)); }
 	});
 	on("command.run", { command: "fusion-run" }, async ($, e) => {
 		if (!argsOf(e)) return shown("Type the task after the command, as in /fusion-run <what to do>, or press s in the Fusion band.");
@@ -260,15 +391,18 @@ export function register(on) {
 	on("tool.call", { tool: "Write" }, gateEdit);
 	on("tool.call", { tool: "NotebookEdit" }, gateEdit);
 
-	// The chosen role model is applied to the launch itself, so it holds
-	// whatever the supervisor passed.
+	// The role's model and effort are applied to the launch itself, so they
+	// hold whatever the supervisor passed.
 	on("tool.call", { tool: "Agent" }, async ($, e, next) => {
-		let model;
+		let launch = e;
 		try {
 			const role = /^(?:fusion-claudecode:)?fusion-(executor|scout)$/.exec(e.subagent_type || "")?.[1];
-			if (role) model = (await readModels($))[role];
+			if (role) {
+				const { model, effort } = roleChoice(await readConfig($), role);
+				launch = { ...e, model, ...(effort && model !== "haiku" ? { effort } : {}) };
+			}
 		} catch {}
-		return next(model ? { ...e, model } : e);
+		return next(launch);
 	});
 
 	// The manual-approve guard: while a Fusion run is active, a risky Bash
@@ -322,16 +456,19 @@ export function register(on) {
 			});
 		}
 
-		const models = await readModels($);
+		const config = await readConfig($);
 		if (configMenuOpen) {
-			const current = models[menuRole] || DEFAULT_MODELS[menuRole];
-			const pick = async (model) => { configMenuOpen = false; await setModel($, menuRole, model); redraw(); };
+			const current = roleChoice(config, menuRole);
+			const pick = async (model) => { configMenuOpen = false; await saveChoice($, { role: menuRole, model }); redraw(); };
+			const nextRole = () => ROLES[(ROLES.indexOf(menuRole) + 1) % ROLES.length];
+			const nextEffort = () => EFFORTS[(EFFORTS.indexOf(current.effort) + 1) % EFFORTS.length];
 			return Box({
 				flexDirection: "row",
 				columnGap: 2,
 				children: [
-					Button({ key: "fusion-role", label: `${menuRole} ⇄`, hotkey: "r", plain: true, onPress: () => { menuRole = menuRole === "executor" ? "scout" : "executor"; redraw(); } }),
-					...MODELS.map((model, index) => Button({ key: `fusion-${model}`, label: model, hotkey: String(index + 1), plain: true, dimColor: model !== current, onPress: () => pick(model) })),
+					Button({ key: "fusion-role", label: `${menuRole} ⇄`, hotkey: "r", plain: true, onPress: () => { menuRole = nextRole(); redraw(); } }),
+					...modelsFor(menuRole).map((model, index) => Button({ key: `fusion-${model}`, label: model, hotkey: String(index + 1), plain: true, dimColor: model !== current.model, onPress: () => pick(model) })),
+					Button({ key: "fusion-effort", label: `effort ${current.effort || "default"} ⇄`, hotkey: "e", plain: true, onPress: async () => { await saveChoice($, { role: menuRole, effort: nextEffort() }); redraw(); } }),
 					Button({ key: "fusion-config-cancel", label: "cancel", hotkey: "c", plain: true, onPress: () => { configMenuOpen = false; redraw(); } }),
 				],
 			});
@@ -342,7 +479,7 @@ export function register(on) {
 			flexDirection: "row",
 			columnGap: 2,
 			children: [
-				Text({ children: [`${modeOn ? (takeover ? "[takeover] " : "[ON] ") : "[off] "}${bandSummary(status)} · ${roleLine(models)}`] }),
+				Text({ children: [`${modeOn ? (takeover ? "[takeover] " : "[ON] ") : "[off] "}${bandSummary(status)} · ${roleLine(config)}`] }),
 				Button({ key: "fusion-mode", label: modeOn ? "Mode off" : "Mode on", hotkey: "m", plain: true, onPress: async () => { await setMode($, !modeOn); redraw(); } }),
 				Button({ key: "fusion-start", label: "Start", hotkey: "s", plain: true, onPress: () => { taskInputOpen = true; configMenuOpen = false; redraw(); } }),
 				Button({ key: "fusion-status", label: "Status", hotkey: "t", plain: true, onPress: async () => { $.ui.toast(bandSummary(await readStatus($))); } }),

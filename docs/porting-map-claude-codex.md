@@ -331,3 +331,9 @@ open question above: the delegation package names the namespaced agent.
 The mod is no longer only a launcher, since mode and model changes are
 saved by the mod itself; runs are still driven by the supervisor alone.
 
+## Update: supervisor configuration and the input color (2026-12-12, v0.4.3)
+
+The mod now sets the supervisor's model and effort per request
+(`turn.step`) while the mode is on, so the supervisor is no longer only the
+`/model` selection. A mod cannot select a custom theme, so the red input box
+is made by editing the active theme file, which the host reloads live.

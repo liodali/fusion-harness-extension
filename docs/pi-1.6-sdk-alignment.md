@@ -16,8 +16,9 @@ Cowork sessions; v0.3.0 ships the Fusion mod — the live band with GUI
 configuration — making the repository itself a Claude Code plugin;
 v0.4.0 arms the Fusion supervisor mode (a plugin output style) and the
 manual-approve guard for risky commands during active runs; v0.4.2 adds
-the Claude Code mode switch and per-role models (the OpenCode and Pi live
-parity gates were not rerun for it). The
+the Claude Code mode switch and per-role models; v0.4.3 adds there the
+supervisor's model and effort, role efforts and the red input box (the
+OpenCode and Pi live parity gates were not rerun for either). The
 historical 2.3 serve-mode failure remains
 recorded in plan C6; the full evidence trail is below.
 
@@ -781,3 +782,14 @@ session in a scratch repository (edit refused; a plain request delegated,
 supervisor on haiku, executor on sonnet). The band was not exercised in a
 terminal. Known: claimed files reported as absolute paths do not match the
 diff evidence.
+
+### v0.4.3: the supervisor's model, role efforts and the red input box (2026-12-12)
+
+In Claude Code, every role has a model and an effort: the supervisor `opus`
+at `low` while the mode is on, the executor `sonnet` at `xhigh`, the scout
+`haiku`. While the mode is on, `fusion on` shows beside the permission mode
+and the active custom theme's input border is turned red, then restored.
+Verified by the unit suite, `claude plugin validate`, a headless session
+(the main loop ran on Opus) and a terminal session (border red, then
+restored byte for byte). Not exercised live: the efforts, the band's new
+buttons, and the Desktop app.
