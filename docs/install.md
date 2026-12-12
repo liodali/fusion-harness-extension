@@ -1,9 +1,16 @@
 # Fusion — install and operating guide
 
-Fusion is a supervisor-executor orchestration extension that runs on two
-harnesses with one shared policy core. This guide is the consolidated install
+Fusion is a supervisor-executor orchestration extension that runs on Pi,
+OpenCode, and Claude Code with one shared policy core. This guide is the consolidated install
 and operating documentation; each claim it makes is pinned by the repository's
 own verification (see "Verifying your install" at the end).
+
+## Contents
+
+- **Install:** [Pi](#installing-for-pi) · [Claude Code](#installing-for-claude-code) · [OpenCode](#installing-for-opencode)
+- **Use:** [Configuration](#configuration) · [Waiting states](#waiting-and-blocked-states-r3) · [Operating](#operating) · [Recovery](#recovery-what-is-automatic-what-needs-an-operator-what-is-blocked)
+- **Maintain:** [Updating](#updating-your-install) · [Verifying](#verifying-your-install)
+- **Reference:** [Entrypoints](#the-two-entrypoints) · [Dependencies](#dependencies-an-install-actually-pulls)
 
 ## The two entrypoints
 
@@ -51,6 +58,16 @@ consumer directories (real tarball installs):
 
 ## Installing for Pi
 
+From a checkout of this repository, pick one:
+
+| Way | How |
+| --- | --- |
+| Local package | `pi install ./` from the package root |
+| One-off | `pi --extension ./src/index.ts` |
+| Project-local development | Launch `pi` from the repository root. After you trust the project, Pi auto-discovers `.pi/extensions/fusion.ts`, which loads `src/index.ts` |
+
+For any other host setup:
+
 1. Install `fusion-harness-extension` into the Pi host (or workspace). A Pi host
    resolves the extension from the targets listed in the package manifest's
    `pi.extensions` field — `./src/index.ts`, the extension's default export.
@@ -79,7 +96,7 @@ the host; the ownership registry is shared across harnesses (below).
 
 The repository itself is a **Claude Code plugin**: the Fusion mod (a live
 band above the prompt with buttons, a task field, and a model picker), the
-seven fusion commands, the executor and scout agents, and the sidecar MCP
+eight fusion commands, the executor and scout agents, and the sidecar MCP
 server, in one install:
 
 ```
@@ -95,22 +112,72 @@ claude --plugin-dir /path/to/fusion-harness-extension
 `claude plugin validate` on the checkout prints exactly what the mod
 handles and calls before you trust it. The mod's band shows the live run
 state (phase, run, executor model, pending action) read from the
-sidecar's snapshot; **Start** opens a task field, **Status** toasts the
-summary for free, **Model** opens the haiku/sonnet/opus picker, and
-**Reset** finishes the run. Every button submits the same instruction a
-typed command would — the mod is a view and a launcher, never a second
-controller. The band draws in the terminal, the **Desktop app's Code
+sidecar's snapshot; **Mode** switches Fusion mode, **Start** opens a task field, **Status**
+toasts the summary for free, **Models** opens the per-role picker, and
+**Reset** finishes the run. Anything that touches a run submits a prompt,
+so the mod is never a second controller; mode and model changes are saved
+by the mod itself, with no model turn. The band draws in the terminal, the **Desktop app's Code
 tab**, and the VS Code extension; where nothing draws (`claude -p`, the
 Agent SDK), the commands still answer with text.
 
-The plugin's agent files ship with the executor on **sonnet** and the
-scout on **haiku**; a `/fusion-config` choice (or the workspace
-installer's model argument) writes `.claude/agents` files carrying the
-selection for both roles. `/fusion-doctor` reports which agent files it
-sees, where each lives, and what model each carries.
+The executor ships on **sonnet** and the scout on **haiku**. Set each one
+separately (the supervisor is the session model, set with `/model`):
+
+```text
+/fusion-config executor opus
+/fusion-config scout haiku
+/fusion-config executor default
+```
+
+A model without a role means the executor. The choices are `haiku`,
+`sonnet`, `opus` and `fable`; they are saved in
+`.claude/fusion-config.json` and applied when the plugin launches the agent.
+Without the plugin, `fusion_configure` writes them into `.claude/agents`
+instead and also accepts a full `claude-*` ID. `/fusion-doctor` reports the
+model of each role.
+
+### The Fusion mode and the approve guard
+
+Mods need **Claude Code CLI 2.1.287+**.
+
+`/fusion on` turns the mode on for the workspace (saved in
+`.claude/fusion-mode.json`), and `/fusion` shows the roles. While it is on:
+
+- Your normal requests carry the supervisor instructions; no `/fusion-run`
+  is needed.
+- The main session's `Edit`, `Write` and `NotebookEdit` calls inside the
+  workspace are refused. The executor's are not.
+- `/fusion takeover` lets the supervisor edit directly, until `/fusion on`
+  or `/fusion-clean`.
+
+This is a guardrail, not a sandbox: `Bash` and other subagents can still
+write files.
+
+The `fusion-claudecode:fusion` output style states the same protocol without
+the block on edits:
+
+- A run owns the workspace.
+- Implementation goes through `fusion_delegate` to the executor subagent.
+- Every delegation settles through `fusion_reconcile`.
+- The executor and scout each run their `/fusion-config` model. The
+  session's own model stays yours.
+
+While a run is active, the guard holds these Bash commands for a **Run it /
+Refuse** answer. A dismissed or unanswered question refuses.
+
+- `rm -r`, `rm -rf`
+- `git reset --hard`, `git push --force`, `git clean -f` / `-x` / `-d`
+- `chmod -R`, `sudo`
+
+The guard matches these spellings only: variants such as `git push -f` or
+`rm -fr` are not caught. Outside a run, Claude Code's own permission flow is
+the only gate.
+
+### Workspace-local install (no plugin)
 
 The alternative, workspace-local install below (no plugin) writes the
-same sidecar entry and agents into one project:
+same sidecar entry and agents into one project. It has no mod, so there is
+no band, no `/fusion` mode, and no edit block or approve guard:
 
 ```sh
 bun src/claudecode/install.ts <workspace> [model]
@@ -142,10 +209,14 @@ the machine — the CLI, the **Desktop app's local Cowork sessions**, the
 IDE extensions — exposes the fusion tools, with the sidecar resolving its
 workspace from each session's own working directory. Merely opening a
 project writes no Fusion state (the sidecar's state file is created
-lazily on the first run or configure). Agents and slash commands stay
+lazily on the first run). Agents and slash commands stay
 per-project by design — the model choice belongs to the project — so run
 the workspace install above in each project you actually want to drive
 with Fusion. Undo with `claude mcp remove -s user fusion`.
+
+Do not combine this with the plugin: both register a server, a run started
+through one is not loaded in the other, and the session may call either. If
+you use the plugin, remove the user-scope entry.
 
 ### The Desktop app (local Cowork sessions)
 
@@ -171,10 +242,12 @@ How the port works, and what it honestly cannot do (also in
 `docs/porting-map-claude-codex.md`):
 
 - **Shape A delegation**: `fusion_delegate` returns a delegation package —
-  you relay its delegation text to the `fusion-executor` subagent (Claude
+  you relay its delegation text to the `fusion-executor` subagent
+  (`fusion-claudecode:fusion-executor` with the plugin) (Claude
   Code's native delegation), and call `fusion_reconcile` with the
   subagent's final message verbatim. The sidecar parses the report block
-  and verifies claimed files against the real workspace diff.
+  and verifies claimed files against the real workspace diff. Known limit: a
+  file reported by its full path is counted as not matching.
 - **The whole recovery machinery is shared**: the ownership registry
   (crash-surviving, cross-harness — an OpenCode or Pi run that still owns
   the workspace refuses `fusion_start` with the same guided recovery and
@@ -187,7 +260,7 @@ How the port works, and what it honestly cannot do (also in
   model is the Claude Code session's own selection. `fusion_doctor`
   repeats all of this.
 - Deferred to later slices: hook-based subagent observation
-  (SubagentStart/SubagentStop), a marketplace/plugin package, and a live
+  (SubagentStart/SubagentStop) and a live
   acceptance round on a real Claude Code host (the same gate OpenCode
   releases ship through).
 
@@ -196,7 +269,7 @@ How the port works, and what it honestly cannot do (also in
 ### Native Git install (Fusion 0.4.1+, live-accepted OpenCode hosts)
 
 ```sh
-opencode plugin add 'github:liodali/fusion-harness-extension#v0.4.1'
+opencode plugin add 'github:liodali/fusion-harness-extension#v0.4.2'
 ```
 
 This installs into OpenCode's global plugin configuration. Restart OpenCode
@@ -204,7 +277,7 @@ in your workspace, then use `/fusion-config` and `/fusion-run <task>`.
 All three agents are registered automatically; no wrapper or Markdown copy
 is needed. Remove any previous Fusion wrapper before enabling the package.
 The referenced release tag must exist on GitHub. To use the development
-branch after these changes are pushed, replace `#v0.4.1` with `#main`.
+branch after these changes are pushed, replace `#v0.4.2` with `#main`.
 
 The Git package preserves its Pi default export and supplies OpenCode through
 `exports["./server"]`, which OpenCode v2.2.5 prefers over `exports["."]`.
@@ -233,7 +306,9 @@ Until then, use the package built by the **Package OpenCode plugin** workflow
 `fusion-opencode-<version>.tgz`. Install it as your project's plugin:
 
 ```sh
-sha256sum -c /path/to/extracted-artifact/SHA256SUMS # run from the extracted directory
+# run from the extracted directory
+sha256sum -c SHA256SUMS        # Linux
+shasum -a 256 -c SHA256SUMS    # macOS
 cd /path/to/your/project
 bun add /path/to/extracted-artifact/fusion-opencode-<version>.tgz
 ```
@@ -688,7 +763,7 @@ deliberate move to a known-good version — never a silent ride on main.
 Then verify what you are actually running:
 
 - Claude Code: `/fusion-doctor` prints the sidecar's version
-  (`Fusion doctor (claude, 0.4.0)`), and `/plugin` shows the mod's version.
+  (`Fusion doctor (claude, 0.4.2)`), and `/plugin` shows the mod's version.
 - OpenCode: `/fusion-doctor` prints `fusion-harness-extension@<version>`.
 - A checkout before trusting it: `claude plugin validate <repo>` prints
   everything the mod handles and calls.
