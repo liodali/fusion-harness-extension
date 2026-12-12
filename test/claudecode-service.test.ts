@@ -236,6 +236,36 @@ describe("Claude Code sidecar", () => {
 		expect(run).toContain("Call the fusion_start tool");
 	});
 
+	test("registerUserScope uses the documented CLI with the absolute entry and no workspace pin", async () => {
+		const { registerUserScope } = await import("../src/claudecode/install.ts");
+		const calls: { command: string; args: string[] }[] = [];
+		const entry = await registerUserScope(new URL("../src/claudecode/install.ts", import.meta.url).href, async (command, args) => {
+			calls.push({ command, args });
+			return { stdout: "", stderr: "" };
+		});
+		expect(calls).toHaveLength(1);
+		expect(calls[0].command).toBe("claude");
+		expect(calls[0].args.slice(0, 7)).toEqual(["mcp", "add", "-s", "user", "fusion", "--", "bun"]);
+		expect(calls[0].args[7]).toContain("src/claudecode/main.ts");
+		expect(entry).toBe(calls[0].args[7]);
+		expect(calls[0].args.some((argument) => argument.includes("FUSION_WORKSPACE"))).toBe(false);
+	});
+
+	test("creating a sidecar writes no state file until a run starts or a model is configured", async () => {
+		const workspace = await tempWorkspace();
+		const roots = await sidecarRoots();
+		const { readdir } = await import("node:fs/promises");
+		const { sidecar } = await sidecarFor(workspace, roots);
+		try {
+			expect(await readdir(roots.stateRoot).then((entries) => entries.length, () => 0)).toBe(0);
+			await call(sidecar, "fusion_start", { task: "lazy state check" });
+			expect((await readdir(roots.stateRoot)).length).toBe(1);
+			await call(sidecar, "fusion_reset");
+		} finally {
+			await sidecar.close();
+		}
+	});
+
 	test("the doctor reports the sidecar backend honestly", async () => {
 		const workspace = await tempWorkspace();
 		const { sidecar } = await sidecarFor(workspace);
