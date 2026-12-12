@@ -2,7 +2,7 @@
 
 Plan with a supervisor. Delegate implementation to an executor. Review the actual changes before finishing.
 
-Fusion runs as a harness extension — a **Pi extension**, an **OpenCode plugin**, or a **Claude Code plugin** (a live mod with GUI configuration, the fusion commands, the agents, and the sidecar MCP server) today, with more harnesses to come. Each agent has its own conversation and works in the same project directory.
+Fusion runs as a harness extension — a **Pi extension**, an **OpenCode plugin**, or a **Claude Code plugin** (the Fusion mode, a live mod with GUI configuration, the fusion commands, the agents, and the sidecar MCP server) today, with more harnesses to come. Each agent has its own conversation and works in the same project directory.
 
 ## How it works
 
@@ -27,14 +27,15 @@ flowchart LR
 - **Bounded revisions:** up to three revisions and one final fix before the closing summary.
 - **Visibility:** run status, token/cost accounting, and Pi progress displays. Missing usage is reported as incomplete.
 - **Recovery controls:** persisted run records and workspace ownership guard against conflicting work after an interruption.
+- **A mode and an approve gate (Claude Code):** the Fusion output style arms the supervisor protocol for the session, and destructive commands during an active run wait for your explicit Run it / Refuse answer — the safe default refuses.
 
-| | Pi | OpenCode |
-| --- | --- | --- |
-| Worker runtime | Pi SDK sessions; optional Durable backend | Native subagent sessions |
-| Model selection | Price-tiered picker and curated model cohort | Host catalog through `fusion_configure` and the `/fusion-models` TUI picker |
-| Start a task | `/fusion <task>` | `/fusion-run <task>` |
-| Persistent mode | `/fusion-mode` toggle | `/fusion-mode on` / `off` |
-| Dependencies | Compatible Pi host packages | No Pi SDK dependencies |
+| | Pi | OpenCode | Claude Code |
+| --- | --- | --- | --- |
+| Worker runtime | Pi SDK sessions; optional Durable backend | Native subagent sessions | Native `fusion-executor` subagent; an MCP sidecar owns the run state |
+| Model selection | Price-tiered picker and curated model cohort | Host catalog through `fusion_configure` and the `/fusion-models` TUI picker | haiku/sonnet/opus picker in the Fusion band, or any `claude-*` ID through `/fusion-config` |
+| Start a task | `/fusion <task>` | `/fusion-run <task>` | `/fusion-run <task>` or the band's **Start task** |
+| Persistent mode | `/fusion-mode` toggle | `/fusion-mode on` / `off` | `/output-style fusion-claudecode:fusion` |
+| Dependencies | Compatible Pi host packages | No Pi SDK dependencies | Bun; no other dependencies |
 
 ## Installation
 
@@ -142,6 +143,41 @@ resulting tarball using the same steps. The legacy manual install (Pi package
 plus copied agent files) still works — see the
 [operating guide](docs/install.md) before mixing the two.
 
+### Claude Code quick start
+
+In Claude Code (Mods need **CLI 2.1.287+**; the band draws in the terminal,
+the Desktop app's Code tab, and the VS Code extension):
+
+```text
+/plugin install fusion-claudecode --marketplace liodali/fusion-harness-extension
+/output-style fusion-claudecode:fusion
+/fusion-run <task>
+```
+
+One install brings the **Fusion mod** — a live band above the prompt (run
+status, **Start task**, the haiku/sonnet/opus **Model** picker, **Reset**) —
+plus the seven fusion commands, the `fusion-executor` and `fusion-scout`
+agents, and the sidecar MCP server that owns the run state. The output
+style arms the supervisor protocol for the session: runs own the workspace,
+implementation goes through `fusion_delegate` to the executor subagent,
+every delegation settles through `fusion_reconcile`, and models are
+Fusion's to manage — the executor/scout run the `/fusion-config` choice,
+and the session's own model stays yours. While a run is active,
+destructive shell commands (`rm -rf`, hard resets, force pushes,
+`git clean -[fxd]`, `chmod -R`, `sudo`) wait for a **Run it / Refuse**
+answer whose safe default refuses; outside a run, Claude Code's own
+permission flow decides. The mod is a view and a launcher — every button
+submits the same instruction a typed command would; the sidecar stays the
+protocol's only driver.
+
+Verify with `/fusion-doctor` (it prints the running version). Update with
+`claude plugin update fusion-claudecode@fusion`, then `/reload-plugins` in a
+running session. See the [operating guide](docs/install.md) for the
+workspace-local and user-scope installs, the Desktop app's local Cowork
+sessions, and the honest limits: **cloud sessions ("Continue in → cloud")
+are unsupported** — a container has none of the filesystem, git, and
+ownership registry Fusion runs on.
+
 ### Pi project-local development
 
 Clone or copy this repository and launch `pi` from the repository root. Pi auto-discovers `.pi/extensions/fusion.ts` after the project is trusted, and that file loads `src/index.ts`.
@@ -164,16 +200,17 @@ pi --extension ./src/index.ts
 
 ## Commands at a glance
 
-| Goal | Pi | OpenCode |
-| --- | --- | --- |
-| Configure models | `/fusion-config` | `/fusion-config` |
-| Start a task | `/fusion <task>` | `/fusion-run <task>` |
-| Inspect current work | `/fusion-status` | `/fusion-status` |
-| Stop an executor | Ask the supervisor (`fusion_stop`) | `/fusion-stop` (development version) |
-| Inspect usage | `/fusion-stats [N]` | `/fusion-stats` |
-| Inspect recovery options | `/fusion-resume` | `/fusion-resume` |
-| Release resources after work settles | `/fusion-clean` | `/fusion-clean` |
-| Diagnose an install (local, read-only) | `/fusion-doctor` (`auth` probe) | `/fusion-doctor` (`auth` probe) |
+| Goal | Pi | OpenCode | Claude Code |
+| --- | --- | --- | --- |
+| Configure models | `/fusion-config` | `/fusion-config` | `/fusion-config`, or the band's **Model** picker |
+| Start a task | `/fusion <task>` | `/fusion-run <task>` | `/fusion-run <task>`, or the band's **Start task** |
+| Arm the supervisor mode | `/fusion-mode` toggle | `/fusion-mode on` / `off` | `/output-style fusion-claudecode:fusion` |
+| Inspect current work | `/fusion-status` | `/fusion-status` | `/fusion-status`, or the band |
+| Stop an executor | Ask the supervisor (`fusion_stop`) | `/fusion-stop` (development version) | `/fusion-stop` |
+| Inspect usage | `/fusion-stats [N]` | `/fusion-stats` | Ask the supervisor (`fusion_stats`) — counters only; usage is not observed on this host |
+| Inspect recovery options | `/fusion-resume` | `/fusion-resume` | `/fusion-resume` |
+| Release resources after work settles | `/fusion-clean` | `/fusion-clean` | `/fusion-clean` |
+| Diagnose an install (local, read-only) | `/fusion-doctor` (`auth` probe) | `/fusion-doctor` (`auth` probe) | `/fusion-doctor` |
 
 ## Know before using
 
@@ -182,6 +219,8 @@ pi --extension ./src/index.ts
 - Recovery depends on the backend and available completion evidence. Interrupted work may need manual inspection and explicit operator resolution; commands can have side effects even when their outcome is uncertain.
 - Pi Durable is experimental. Native Pi supervisor acceptance still has open cases; OpenCode restart completion delivery has an upstream limitation.
 - Pi model tiers depend on catalog pricing and a maintained model-family allowlist.
+- On Claude Code, the manual-approve guard covers destructive commands during active runs only (safe default: refuse); outside a run, the host's own permission flow is the only gate.
+- Claude cloud sessions ("Continue in → cloud", cloud Cowork) are unsupported: a container has none of the filesystem, git, and ownership registry Fusion runs on. Terminal, Desktop local Cowork, and IDE sessions are supported.
 
 See the [install and operating guide](docs/install.md) for credentials, dependency versions, configuration, and recovery. The [OpenCode readiness report](docs/opencode-testing.md) records verified behavior and remaining limitations.
 
@@ -199,6 +238,8 @@ bun run test:clean-install
 | `src/core/` | Shared workflow, worker contracts, and run manifests |
 | `src/index.ts`, `src/pi/` | Pi entrypoint and runtime adapters |
 | `src/opencode/` | OpenCode plugin and native subagent adapter |
+| `src/claudecode/`, `src/mcp/` | Claude Code sidecar host and the zero-dependency MCP stdio protocol |
+| `hooks/`, `output-styles/`, `.claude-plugin/` | The Claude Code plugin surfaces: the mod (band, commands, approve guard), the Fusion mode, the manifest |
 | `src/workspace/` | Git evidence and workspace ownership |
 | `examples/opencode/agents/` | Supervisor, executor, and scout definitions |
 | `test/` | Unit tests and opt-in native integration fixtures |
