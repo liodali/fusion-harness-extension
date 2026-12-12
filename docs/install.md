@@ -77,9 +77,34 @@ the host; the ownership registry is shared across harnesses (below).
 
 ## Installing for Claude Code
 
-Fusion's Claude Code surface (v0.2.0, slice 1) is a **sidecar MCP server**
-plus workspace-local files Claude Code discovers natively — no plugin
-marketplace needed. One install command writes everything:
+The repository itself is a **Claude Code plugin**: the Fusion mod (a live
+band above the prompt with buttons, a task field, and a model picker), the
+seven fusion commands, the executor and scout agents, and the sidecar MCP
+server, in one install:
+
+```
+/plugin install fusion-claudecode --marketplace liodali/fusion-harness-extension
+```
+
+or from a checkout, for one session:
+
+```sh
+claude --plugin-dir /path/to/fusion-harness-extension
+```
+
+`claude plugin validate` on the checkout prints exactly what the mod
+handles and calls before you trust it. The mod's band shows the live run
+state (phase, run, executor model, pending action) read from the
+sidecar's snapshot; **Start** opens a task field, **Status** toasts the
+summary for free, **Model** opens the haiku/sonnet/opus picker, and
+**Reset** finishes the run. Every button submits the same instruction a
+typed command would — the mod is a view and a launcher, never a second
+controller. The band draws in the terminal, the **Desktop app's Code
+tab**, and the VS Code extension; where nothing draws (`claude -p`, the
+Agent SDK), the commands still answer with text.
+
+The alternative, workspace-local install below (no plugin) writes the
+same sidecar entry and agents into one project:
 
 ```sh
 bun src/claudecode/install.ts <workspace> [model]
@@ -162,10 +187,10 @@ How the port works, and what it honestly cannot do (also in
 
 ## Installing for OpenCode
 
-### Native Git install (Fusion 0.2.1+, live-accepted OpenCode hosts)
+### Native Git install (Fusion 0.3.0+, live-accepted OpenCode hosts)
 
 ```sh
-opencode plugin add 'github:liodali/fusion-harness-extension#v0.2.1'
+opencode plugin add 'github:liodali/fusion-harness-extension#v0.3.0'
 ```
 
 This installs into OpenCode's global plugin configuration. Restart OpenCode
@@ -173,7 +198,7 @@ in your workspace, then use `/fusion-config` and `/fusion-run <task>`.
 All three agents are registered automatically; no wrapper or Markdown copy
 is needed. Remove any previous Fusion wrapper before enabling the package.
 The referenced release tag must exist on GitHub. To use the development
-branch after these changes are pushed, replace `#v0.2.1` with `#main`.
+branch after these changes are pushed, replace `#v0.3.0` with `#main`.
 
 The Git package preserves its Pi default export and supplies OpenCode through
 `exports["./server"]`, which OpenCode v2.2.5 prefers over `exports["."]`.

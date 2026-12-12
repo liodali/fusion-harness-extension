@@ -1188,12 +1188,12 @@ test("fusion-doctor reports versions, mode, tools, models, backend, ownership, a
 	f.notifications.length = 0;
 	// Mode off: the gated tools are absent from the active set by design.
 	const notifications = await f.doctor();
-	expect(notifications[0].message).toContain("Fusion doctor (pi, fusion-harness-extension@0.2.1): 8 ok");
+	expect(notifications[0].message).toContain("Fusion doctor (pi, fusion-harness-extension@0.3.0): 8 ok");
 	const lines = doctorLines(notifications);
 	const versions = lines.find((line) => line.includes("— Versions:"));
 	// The loaded Fusion version comes from the installed manifest, and the Pi
 	// runtime SDK is reported as the host.
-	expect(versions).toContain("Fusion fusion-harness-extension@0.2.1");
+	expect(versions).toContain("Fusion fusion-harness-extension@0.3.0");
 	expect(versions).toContain("host @earendil-works/pi-coding-agent@");
 	expect(lines.some((line) => line.includes("ok — Mode: Fusion mode off"))).toBe(true);
 	expect(lines.some((line) => line.includes("ok — Tools: fusion_delegate, fusion_scout, fusion_stop registered; gated (visible when a run is active or Fusion mode is on): fusion_delegate, fusion_scout"))).toBe(true);

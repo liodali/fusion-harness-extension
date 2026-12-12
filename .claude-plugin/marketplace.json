@@ -1,0 +1,12 @@
+{
+	"name": "fusion",
+	"description": "Fusion: the supervisor/executor coding protocol for Claude Code - sidecar MCP tools, a live band above the prompt, and the executor and scout agents.",
+	"owner": { "name": "liodali" },
+	"plugins": [
+		{
+			"name": "fusion-claudecode",
+			"source": "./",
+			"description": "Fusion's supervisor/executor protocol for Claude Code: sidecar MCP tools, a live band above the prompt, the fusion commands, and the executor and scout agents."
+		}
+	]
+}

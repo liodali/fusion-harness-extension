@@ -1,6 +1,6 @@
 # Pi SDK 1.6.0 / OpenCode plugin SDK alignment (2.3.2 → 2.4.1)
 
-Status: **complete for v0.2.0** (2026-12-09). The installed-package parity
+Status: **complete for v0.3.0** (2026-12-12). The installed-package parity
 gate passed on the pinned OpenCode **2.4.1** host and on the operator's
 installed CLI, and Pi parity passed on 1.6.0; the supported-host
 declaration is final: **OpenCode v2.2.3 – v2.2.5 and v2.4.1 – v2.4.2**
@@ -10,7 +10,11 @@ v0.1.8 makes the picker role-aware (supervisor included) and auto-opens
 it from `/fusion-config`; v0.1.9 makes every foreign-owner refusal
 carry the guided recovery (a live stale-owner incident made the old
 dead-end refusal costly); v0.2.0 adds the Claude Code sidecar host
-(slice 1 of the porting map). The historical 2.3 serve-mode failure remains
+(slice 1 of the porting map); v0.2.1 registers the sidecar at Claude
+Code's user scope for every surface including the Desktop app's local
+Cowork sessions; v0.3.0 ships the Fusion mod — the live band with GUI
+configuration — making the repository itself a Claude Code plugin. The
+historical 2.3 serve-mode failure remains
 recorded in plan C6; the full evidence trail is below.
 
 Six items, each with its verification:
@@ -643,3 +647,33 @@ lockfile/registry mismatch fails loudly at the install step instead of
 re-resolving silently. This is the same pinning discipline the host
 ranges and model cohorts already follow, applied to the build's own
 dependency tree.
+
+### v0.3.0: the Fusion mod - GUI configuration on Claude Code (2026-12-12)
+
+Claude Code Mods (v2.1.287+, drawing in the terminal and the Desktop
+app's Code tab) are the surface for the operator's ask: fusion as a mode
+with GUI configuration. The repository is now itself a Claude Code
+plugin: .claude-plugin/plugin.json (manifest + the sidecar as the fusion
+MCP server via ${CLAUDE_PLUGIN_ROOT}), hooks/register.js (the mod), the
+generated default agents, and a marketplace manifest. The mod draws the
+Fusion band above the prompt - live run summary from the sidecar's new
+workspace snapshot (.claude/fusion-status.json, a cache of the manifest,
+removed on reset), a Start task input, a free Status toast, a
+haiku/sonnet/opus Model picker, and Reset - and owns the seven fusion
+commands, registered with literal names so the pre-install review lists
+them. One discipline: buttons and commands submit only the same
+instructions a typed command would; the supervisor session stays the
+protocol's only driver.
+
+Verification: claude plugin validate passes with the full trust listing
+(events handled, calls made, the seven command names spelled, the MCP
+server, both agents); ten unit tests pin the mod's registrations,
+taken-name tolerance, the free display-only status path, the instruction
+turns, the band tree with all four buttons, the model picker's
+asUser submit, and the task input's submit; the snapshot has service
+tests (written at start, removed at reset); the committed agent files
+are pinned against the generators; hooks/register.d.ts declares the
+mod's contract for the TypeScript suite. Full suite 706 pass / 0 fail,
+smoke and package-load green on the packed artifact. Open: the live
+round on the operator's Claude Code and Desktop hosts - the plugin
+install, the band's look, and a real delegated run.

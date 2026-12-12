@@ -186,6 +186,22 @@ export async function createClaudeSidecar(fusionVersion: string, deps: ClaudeSid
 		if (!active.lease) throw new Error("Fusion workspace has not been claimed.");
 		const value = { ...manifest(active), ...(settled ? { recovery: "settled" as const } : {}) };
 		await active.lease.save(value);
+		// The mod's band reads this snapshot: a small JSON file inside the
+		// workspace (`.claude/fusion-status.json`), written on every persisted
+		// state change. It is a cache of the manifest - the registry row
+		// remains the authority - and its absence reads as "no run".
+		await writeStatusSnapshot(active);
+	}
+
+	async function writeStatusSnapshot(active?: ClaudeRun): Promise<void> {
+		const path = join(workspace, ".claude", "fusion-status.json");
+		try {
+			if (!active || (!active.controller.state.runActive && !active.controller.pending && !active.controller.uncertain && !active.lastResult && !active.awaiting)) { await (await import("node:fs/promises")).rm(path, { force: true }); return; }
+			await mkdir(join(workspace, ".claude"), { recursive: true });
+			const pending = active.controller.pending;
+			const snapshot = { runId: active.runId, phase: active.controller.state.phase, executed: active.controller.state.executed, revisions: active.controller.state.revisions, finalFixUsed: active.controller.state.finalFixUsed, scoutCalls: active.controller.state.scoutCalls, model: active.model, pending: pending ? { action: pending.action, requestId: pending.requestId } : undefined, awaiting: active.awaiting, stop: active.adapterData.fusionStop, lastResult: active.lastResult ? { status: active.lastResult.status, requestId: active.lastResult.requestId } : undefined, updatedAt: new Date().toISOString() };
+			await (await import("node:fs/promises")).writeFile(path, JSON.stringify(snapshot), { mode: 0o644 });
+		} catch { /* the band degrades to "no run"; the manifest is the authority. */ }
 	}
 
 	/** The guided-recovery names for this host. */
@@ -353,6 +369,7 @@ export async function createClaudeSidecar(fusionVersion: string, deps: ClaudeSid
 			}
 			if (active.lease) { await active.lease.release(); active.lease.close(); active.lease = undefined; }
 			run = undefined;
+			await writeStatusSnapshot();
 			return textResult("Released settled Fusion ownership for this workspace. Review the working tree before starting another run.");
 		}),
 		tool("fusion_resume", "Report the retained state of the run, and reissue the outstanding delegation package (same request id) so a restarted session can finish the protocol without new work being started.", { type: "object", properties: {} }, async () => {
