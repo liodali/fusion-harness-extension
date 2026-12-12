@@ -228,13 +228,16 @@ describe("Claude Code sidecar", () => {
 			expect(JSON.parse(await readFile(join(workspace, ".claude", "fusion-config.json"), "utf8"))).toEqual({ executor: "opus", scout: "sonnet" });
 			await expect(readFile(join(workspace, ".claude", "agents", "fusion-executor.md"), "utf8")).rejects.toThrow();
 			expect(await callError(sidecar, "fusion_configure", { model: "claude-opus-5-5" })).toContain("tier name");
+			await call(sidecar, "fusion_configure", { role: "supervisor", model: "opus", effort: "low" });
+			await call(sidecar, "fusion_configure", { effort: "high" });
+			expect(JSON.parse(await readFile(join(workspace, ".claude", "fusion-config.json"), "utf8"))).toEqual({ executor: "opus", scout: "sonnet", supervisor: "opus", effort: { supervisor: "low", executor: "high" } });
 
 			await call(sidecar, "fusion_start", { task: "edit the seed file" });
 			const scout = await call(sidecar, "fusion_scout", { questions: ["where is the seed?"] });
 			expect(scout).toContain('subagent_type "fusion-claudecode:fusion-scout", model "sonnet"');
 			await call(sidecar, "fusion_reconcile", { result: "seed.txt:1" });
 			const delegation = await call(sidecar, "fusion_delegate", { action: "execute", title: "edit", brief: "Change seed.txt." });
-			expect(delegation).toContain('subagent_type "fusion-claudecode:fusion-executor", model "opus"');
+			expect(delegation).toContain('subagent_type "fusion-claudecode:fusion-executor", model "opus", effort "high"');
 		} finally {
 			if (previousRoot === undefined) delete process.env.CLAUDE_PLUGIN_ROOT;
 			else process.env.CLAUDE_PLUGIN_ROOT = previousRoot;

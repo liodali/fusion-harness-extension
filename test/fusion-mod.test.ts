@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { bandSummary, DEFAULT_MODELS, INSTRUCTIONS, isInside, isRiskyCommand, MODE_CONTEXT, parseConfigArgs, parseStatusSnapshot, register, resetStatusCache } from "../hooks/register.js";
+import { bandSummary, DEFAULT_EFFORTS, DEFAULT_MODELS, INSTRUCTIONS, isInside, isRiskyCommand, MODE_CONTEXT, parseConfigArgs, parseStatusSnapshot, register, resetStatusCache, unpaintedTheme } from "../hooks/register.js";
 
 interface Recorded {
 	events: { event: string; matcher: Record<string, unknown> | undefined; handler: (a: unknown, b: unknown, next: (value: unknown) => unknown) => Promise<unknown> }[];
@@ -20,7 +20,14 @@ function recordedSetup(statusText?: string, files: Record<string, string> = {}) 
 	};
 	register(on as Parameters<typeof register>[0]);
 	const sessionStart = recorded.events.find((entry) => entry.event === "session.start")!;
+	const settings = { theme: "custom:mine" };
+	const stored: Record<string, unknown> = {};
 	const $ = {
+		config: {
+			list: async () => [{ key: "theme", value: settings.theme }],
+		},
+		store: { get: async (key: string) => stored[key], set: async (key: string, value: unknown) => { stored[key] = value; } },
+		env: { get: async (name: string) => (name === "HOME" ? "/home/op" : undefined) },
 		command: { register: async (definition: { name: string; immediate?: boolean }) => { recorded.commands.push(definition); } },
 		fs: {
 			read: async (path: string) => {
@@ -30,7 +37,7 @@ function recordedSetup(statusText?: string, files: Record<string, string> = {}) 
 				return text;
 			},
 			write: async (path: string, data: string) => { files[path.replace("/repo/", "")] = data; },
-			exists: async (path: string) => path === "/repo/.git",
+			exists: async (path: string) => path === "/repo/.git" || files[path] !== undefined,
 		},
 		session: { root: async () => "/repo", model: async () => "claude-opus-5-5" },
 		prompt: { submit: async (submission: { text: string; asUser?: boolean }) => { recorded.promptSubmits.push(submission); } },
@@ -51,7 +58,7 @@ function recordedSetup(statusText?: string, files: Record<string, string> = {}) 
 	const commandHandler = (name: string) => commandEntry(name).handler;
 	const renderEntry = recorded.events.find((entry) => entry.event === "ui.render" && (entry.matcher as { component: string } | undefined)?.component === "AbovePrompt")!;
 	const render = renderEntry.handler;
-	return { recorded, files, $, next, sessionStart, commandEntry, commandHandler, render, renderEntry };
+	return { recorded, files, settings, $, next, sessionStart, commandEntry, commandHandler, render, renderEntry };
 }
 
 const snapshot = JSON.stringify({ runId: "run-1234678", phase: "executing", executed: false, revisions: 0, finalFixUsed: false, scoutCalls: 1, model: { provider: "anthropic", modelId: "sonnet" }, pending: { action: "execute", requestId: "Fusion execute req-1" }, updatedAt: "2026-12-12T00:00:00.000Z" });
@@ -94,22 +101,26 @@ describe("the Fusion mod", () => {
 	test("fusion-config saves each role separately with no model turn", async () => {
 		const { recorded, files, $, next, commandEntry } = recordedSetup();
 		const configure = async (args: string) => ((await commandEntry("fusion-config").handler($, { args }, next)) as { text: string }).text;
-		expect(await configure("opus")).toContain("executor    opus");
+		expect(await configure("opus")).toContain("executor    opus/xhigh");
 		expect(await configure("scout sonnet")).toContain("scout       sonnet");
 		expect(JSON.parse(files[".claude/fusion-config.json"])).toEqual({ executor: "opus", scout: "sonnet" });
-		expect(await configure("executor default")).toContain("executor    sonnet (default)");
+		expect(await configure("supervisor session medium")).toContain("supervisor  session model");
+		expect(await configure("executor high")).toContain("executor    opus/high");
+		expect(JSON.parse(files[".claude/fusion-config.json"])).toEqual({ supervisor: "session", executor: "opus", scout: "sonnet", effort: { supervisor: "medium", executor: "high" } });
+		expect(await configure("executor default")).toContain("executor    sonnet/xhigh (default)");
 		expect(await configure("gpt-5")).toContain("Use /fusion-config");
-		expect(await configure("")).toContain("supervisor  claude-opus-5-5");
+		expect(await configure("supervisor default")).toContain("supervisor  opus/low (default)");
 		expect(recorded.promptSubmits).toHaveLength(0);
-		expect(parseConfigArgs("supervisor opus")).toBeUndefined();
+		expect(parseConfigArgs("executor session")).toBeUndefined();
+		expect(parseConfigArgs("opus sonnet")).toBeUndefined();
 	});
 
 	test("the chosen role model is applied to the Fusion agents and to no other", async () => {
 		const { recorded, $ } = recordedSetup(undefined, { ".claude/fusion-config.json": JSON.stringify({ executor: "opus" }) });
 		const hook = recorded.events.find((entry) => entry.event === "tool.call" && (entry.matcher as { tool: string }).tool === "Agent")!;
-		const launch = (input: Record<string, unknown>) => hook.handler($, input, (value: unknown) => value) as Promise<{ model?: string }>;
-		expect((await launch({ subagent_type: "fusion-claudecode:fusion-executor", model: "haiku" })).model).toBe("opus");
-		expect((await launch({ subagent_type: "fusion-claudecode:fusion-scout" })).model).toBeUndefined();
+		const launch = (input: Record<string, unknown>) => hook.handler($, input, (value: unknown) => value) as Promise<{ model?: string; effort?: string; subagent_type?: string }>;
+		expect(await launch({ subagent_type: "fusion-claudecode:fusion-executor", model: "haiku" })).toMatchObject({ model: "opus", effort: "xhigh" });
+		expect(await launch({ subagent_type: "fusion-claudecode:fusion-scout" })).toEqual({ subagent_type: "fusion-claudecode:fusion-scout", model: "haiku" });
 		expect((await launch({ subagent_type: "general-purpose" })).model).toBeUndefined();
 	});
 
@@ -141,6 +152,59 @@ describe("the Fusion mod", () => {
 		expect(isInside("/repo", "src/a.ts")).toBe(true);
 	});
 
+	test("Fusion mode runs the main loop on the supervisor's model and effort", async () => {
+		const { recorded, files, $, next, commandEntry } = recordedSetup();
+		const hook = recorded.events.find((entry) => entry.event === "turn.step")!;
+		const step = async (input: Record<string, unknown>) => {
+			const stream = (hook.handler as unknown as (...args: unknown[]) => AsyncGenerator<unknown, unknown>)($, input, async function* (value: unknown) { return value; });
+			return (await stream.next()).value;
+		};
+		const main = { model: "claude-sonnet-5-5", effort: "medium" };
+		expect(await step(main)).toEqual(main);
+		await commandEntry("fusion").handler($, { args: "on" }, next);
+		expect(await step(main)).toEqual({ model: "opus", effort: "low" });
+		expect(await step({ ...main, agentId: "agent-1" })).toEqual({ ...main, agentId: "agent-1" });
+		files[".claude/fusion-config.json"] = JSON.stringify({ supervisor: "session" });
+		expect(await step(main)).toEqual(main);
+	});
+
+	test("the mode turns the custom theme's input lines red, shows beside the permission mode, and restores", async () => {
+		const { recorded, files, settings, $, next, commandEntry } = recordedSetup();
+		const path = "/home/op/.claude/themes/mine.json";
+		const original = JSON.stringify({ base: "light", overrides: { claude: "#000000", promptBorder: "#111111" } });
+		files[path] = original;
+		const fusion = (args: string) => commandEntry("fusion").handler($, { args }, next);
+		const drawn = async (component: string, surface: string, props: Record<string, unknown>) => {
+			const hook = recorded.events.find((entry) => entry.event === "ui.render" && (entry.matcher as { component: string }).component === component)!;
+			return ((await hook.handler($, { component, surface, props }, next)) as { props: Record<string, unknown> }).props;
+		};
+		expect(await drawn("PromptHint", "terminal", { hint: "auto mode on" })).toEqual({ hint: "auto mode on" });
+		await fusion("on");
+		expect(JSON.parse(files[path])).toEqual({ base: "light", overrides: { claude: "#000000", promptBorder: "#ff4d4f", promptBorderShimmer: "#ff8a8c" } });
+		expect((await drawn("PromptHint", "terminal", { hint: "auto mode on" })).tail).toBe("fusion on");
+		expect((await drawn("SessionMode", "desktop", { modes: ["focus"] })).modes).toEqual(["focus", "fusion on"]);
+		expect((await drawn("SessionMode", "terminal", { modes: [] })).modes).toEqual([]);
+		await fusion("on");
+		await fusion("off");
+		expect(files[path]).toBe(original);
+		await fusion("on");
+		await recorded.events.find((entry) => entry.event === "session.end")!.handler($, {}, next);
+		expect(files[path]).toBe(original);
+
+		// An edit made while red survives; only the two colors go back.
+		await fusion("on");
+		files[path] = JSON.stringify({ base: "dark", overrides: { claude: "#222222", promptBorder: "#ff4d4f" } });
+		await fusion("off");
+		expect(JSON.parse(files[path])).toEqual({ base: "dark", overrides: { claude: "#222222", promptBorder: "#111111" } });
+		expect(unpaintedTheme("same", { original: "before", written: "same" })).toBe("before");
+
+		// A built-in theme cannot be switched by a mod: it gets a starter to pick.
+		settings.theme = "light";
+		await fusion("on");
+		expect(JSON.parse(files["/home/op/.claude/themes/fusion.json"])).toMatchObject({ base: "light", overrides: {} });
+		expect(recorded.toasts.at(-1)).toContain("/theme");
+	});
+
 	test("the remaining commands submit their instructions", async () => {
 		const { recorded, $, next, commandEntry } = recordedSetup();
 		for (const [name, args] of [["fusion-doctor", ""], ["fusion-resume", ""], ["fusion-stop", "wrong brief"], ["fusion-clean", ""]]) await commandEntry(name).handler($, { args }, next);
@@ -150,6 +214,7 @@ describe("the Fusion mod", () => {
 	test("the mod's default models match the plugin's agent files", async () => {
 		const { readFile } = await import("node:fs/promises");
 		for (const role of ["executor", "scout"] as const) expect(await readFile(`agents/fusion-${role}.md`, "utf8")).toContain(`model: ${DEFAULT_MODELS[role]}\n`);
+		expect(await readFile("agents/fusion-executor.md", "utf8")).toContain(`effort: ${DEFAULT_EFFORTS.executor}\n`);
 	});
 
 	test("the band draws the summary with its four buttons and the Status button toasts for free", async () => {

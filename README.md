@@ -38,14 +38,14 @@ Needs CLI **2.1.287+** and Bun.
 <task>
 ```
 
-You get a live band above the prompt (**Mode**, **Start**, **Models**, **Reset**), the fusion commands, and the executor and scout agents. With Fusion mode on, requests that change files go through the executor and the supervisor's own edits are refused. Pick each role's model with `/fusion-config executor|scout <model>`; the supervisor uses `/model`. [More →](docs/install.md#installing-for-claude-code)
+You get a live band above the prompt (**Mode**, **Start**, **Models**, **Reset**), the fusion commands, and the executor and scout agents. With Fusion mode on, requests that change files go through the executor and the supervisor's own edits are refused. In that mode the input box turns red, `fusion on` shows beside the permission mode, and the supervisor runs Opus at low effort; the executor runs Sonnet at xhigh. Change any role with `/fusion-config supervisor|executor|scout <model> <effort>`. [More →](docs/install.md#installing-for-claude-code)
 
 ### OpenCode
 
 Needs OpenCode **2.2.3–2.2.5** or **2.4.1–2.4.2**, and Bun.
 
 ```sh
-opencode plugin add 'github:liodali/fusion-harness-extension#v0.4.2'
+opencode plugin add 'github:liodali/fusion-harness-extension#v0.4.3'
 ```
 
 Restart OpenCode, then:
@@ -79,7 +79,7 @@ For one-off and project-local setups, see the [Pi guide →](docs/install.md#ins
 | Goal | Pi | OpenCode | Claude Code |
 | --- | --- | --- | --- |
 | Start a task | `/fusion <task>` | `/fusion-run <task>` | `/fusion-run <task>` |
-| Choose models | `/fusion-config` | `/fusion-config` | `/fusion-config executor\|scout <model>` |
+| Choose models | `/fusion-config` | `/fusion-config` | `/fusion-config supervisor\|executor\|scout <model> <effort>` |
 | Persistent mode | `/fusion-mode` | `/fusion-mode on\|off` | `/fusion on\|off` |
 | Check progress | `/fusion-status` | `/fusion-status` | `/fusion-status` |
 | Stop the executor | Ask the supervisor | `/fusion-stop` | `/fusion-stop` |
