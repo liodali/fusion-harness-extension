@@ -217,6 +217,30 @@ describe("Claude Code sidecar", () => {
 		}
 	});
 
+	test("the scout follows the executor by default and escalates once to the supervisor", async () => {
+		const workspace = await tempWorkspace();
+		const { sidecar } = await sidecarFor(workspace);
+		const previousRoot = process.env.CLAUDE_PLUGIN_ROOT;
+		try {
+			process.env.CLAUDE_PLUGIN_ROOT = process.cwd();
+			await call(sidecar, "fusion_configure", { model: "opus" });
+			await call(sidecar, "fusion_configure", { role: "supervisor", model: "fable" });
+			await call(sidecar, "fusion_start", { task: "edit the seed file" });
+			expect(await call(sidecar, "fusion_scout", { questions: ["where?"] })).toContain('fusion-scout", model "opus"');
+			await call(sidecar, "fusion_reconcile", { result: "seed.txt:1" });
+			expect(await call(sidecar, "fusion_scout", { questions: ["is it right?"], model: "supervisor" })).toContain('fusion-scout", model "fable"');
+			await call(sidecar, "fusion_reconcile", { result: "yes" });
+			expect(await callError(sidecar, "fusion_scout", { questions: ["again?"], model: "supervisor" })).toContain("Supervisor scout limit");
+			await call(sidecar, "fusion_configure", { role: "scout", model: "supervisor" });
+			expect(JSON.parse(await readFile(join(workspace, ".claude", "fusion-config.json"), "utf8")).scout).toBe("supervisor");
+			expect(await call(sidecar, "fusion_scout", { questions: ["more?"], model: "supervisor" })).toContain('model "fable"');
+		} finally {
+			if (previousRoot === undefined) delete process.env.CLAUDE_PLUGIN_ROOT;
+			else process.env.CLAUDE_PLUGIN_ROOT = previousRoot;
+			await sidecar.close();
+		}
+	});
+
 	test("each role keeps its own model and the plugin's delegation names the agent to launch", async () => {
 		const workspace = await tempWorkspace();
 		const { sidecar } = await sidecarFor(workspace);
@@ -342,7 +366,7 @@ describe("Claude Code sidecar", () => {
 			const pluginDoctor = await call(sidecar, "fusion_doctor");
 			expect(pluginDoctor).toContain("fusion-claudecode:fusion-executor");
 			expect(pluginDoctor).toContain("sonnet (the plugin's shipped default)");
-			expect(pluginDoctor).toContain("haiku (the plugin's shipped default)");
+			expect(pluginDoctor).toContain("the executor's model");
 			expect(pluginDoctor).not.toContain("not visible");
 
 			// Without the plugin context, the same fresh workspace keeps the

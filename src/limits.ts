@@ -2,6 +2,9 @@ export const MAX_REVISIONS = 3;
 export const MAX_FINAL_FIXES = 1;
 export const MAX_SCOUT_CALLS = 4;
 export const MAX_SCOUT_TOOL_CALLS = 20;
+/** Scout calls per run that may use the supervisor's model when the scout
+ * is configured for the executor's: the one-off check of a finding. */
+export const MAX_SUPERVISOR_SCOUT_CALLS = 1;
 export const SCOUT_ANSWER_MAX_CHARS = 3000;
 export const RENDER_THROTTLE_MS = 150;
 export const GIT_TIMEOUT_MS = 5000;

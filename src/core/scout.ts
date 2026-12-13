@@ -3,6 +3,23 @@ import type { WorkerUsage } from "./worker.ts";
 
 export { MAX_SCOUT_TOOL_CALLS };
 
+/** Which model the scout runs on. The executor's is the default. */
+export type ScoutModelSetting = "executor" | "supervisor";
+
+export function parseScoutModelSetting(value: unknown): ScoutModelSetting | undefined {
+	return value === "executor" || value === "supervisor" ? value : undefined;
+}
+
+/** The model one scout call uses: the configured one, or the supervisor's
+ * when the call asks for it. Only an escalation from the executor's model
+ * counts toward the per-run supervisor scout limit. */
+export function scoutModelFor(setting: ScoutModelSetting, requested: unknown): { model: ScoutModelSetting; escalated: boolean } {
+	if (requested === "supervisor" && setting === "executor") return { model: "supervisor", escalated: true };
+	return { model: setting, escalated: false };
+}
+
+export const SCOUT_MODEL_PARAMETER_DESCRIPTION = 'Optional. "supervisor" runs this one call on the supervisor\'s model, for checking a finding that needs stronger judgment. At most one such call per run; it costs more than a normal scout call.';
+
 /**
  * The shared scout tool-call window: the first `max` attempts run, the next
  * three are refused, and beyond that the caller should stop the scout. The

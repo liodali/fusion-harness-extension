@@ -4,7 +4,7 @@ import { ActiveClock, addActiveTime, type BudgetRole, createRunBudget, describeR
 import { readRunControlPolicy, type RunControlPolicy } from "../core/run-control.ts";
 import { canonicalWorkspace, openWorkspaceRegistry, type WorkspaceLease } from "../workspace/ownership.ts";
 import { EXECUTOR_SYSTEM_PROMPT, MAX_SCOUT_CALLS, buildScoutPrompt, buildSupervisorPrompt, isSummaryHeadingLine } from "../prompts.ts";
-import { MAX_SCOUT_TOOL_CALLS, formatScoutResponse, scoutCapDecision } from "../core/scout.ts";
+import { MAX_SCOUT_TOOL_CALLS, formatScoutResponse, parseScoutModelSetting, SCOUT_MODEL_PARAMETER_DESCRIPTION, scoutCapDecision, scoutModelFor, type ScoutModelSetting } from "../core/scout.ts";
 import { MAX_REVISIONS } from "../limits.ts";
 import { getOutputPrice, isModelInTier, type FusionModelTier } from "../pricing.ts";
 import { RECENT_MODEL_COHORT, isRecentModel } from "../recent-models.ts";
@@ -336,6 +336,10 @@ export default {
 		const runs = new Map<string, Run>();
 		let owner: string | undefined;
 		let resetting = false;
+		/** The scout's model: the executor's (default) or the supervisor's. A
+		 * supervisor scout launches without a model, so the subagent runs on
+		 * the parent session's own. */
+		let scoutModelSetting: ScoutModelSetting = "executor";
 		let starting = false;
 		let configuring = false;
 		let promptInFlight = false;
@@ -1953,10 +1957,14 @@ export default {
 		 * still work; the variant is one optional whitespace-separated token.
 		 * `supervisor <provider>/<model> [variant]` switches the session's own
 		 * model through the host's session model switch. */
-		function parseConfigCommand(text: string): { action: "show" } | { action: "list"; filter?: string } | { action: "set"; provider: string; modelId: string; variant?: string } | { action: "set-supervisor"; provider: string; modelId: string; variant?: string } | { action: "error"; message: string } {
+		function parseConfigCommand(text: string): { action: "show" } | { action: "list"; filter?: string } | { action: "set"; provider: string; modelId: string; variant?: string } | { action: "set-supervisor"; provider: string; modelId: string; variant?: string } | { action: "scout"; setting: ScoutModelSetting } | { action: "error"; message: string } {
 			const trimmed = text.trim();
 			if (!trimmed) return { action: "show" };
 			const tokens = trimmed.split(/\s+/);
+			if (tokens[0] === "scout") {
+				const setting = parseScoutModelSetting(tokens[1]);
+				return setting && tokens.length === 2 ? { action: "scout", setting } : { action: "error", message: "A scout selection must be executor or supervisor." };
+			}
 			if (tokens[0] === "list") {
 				const filter = tokens.slice(1).join(" ").trim();
 				return { action: "list", ...(filter ? { filter } : {}) };
@@ -2018,10 +2026,12 @@ export default {
 				`Supervisor: ${supervisor} — the session's own model (/fusion-config supervisor <provider>/<model> [variant] switches it).`,
 				`Saved executor preference: ${format(preferredModel) ?? "none"}.`,
 				`Current run: ${run ? format(run.model) ?? "the host-configured model" : "no run in this session"}.`,
+				`Scout model: the ${scoutModelSetting}'s${scoutModelSetting === "executor" ? " (the supervisor can escalate one call per run)" : ""}.`,
 				"Usage:",
 				"  /fusion-config — no arguments: this summary; opens the interactive picker in the TUI",
 				"  /fusion-config <provider>/<model> [variant] — the executor & scout model",
 				"  /fusion-config supervisor <provider>/<model> [variant] — the session's own model",
+				"  /fusion-config scout executor|supervisor — which model the scout runs on",
 				"  /fusion-config list [filter]",
 				"The selection splits on the first slash, so model IDs containing slashes work.",
 				"The executor and the scout share the chosen model; the supervisor's model is the session's own model.",
@@ -2715,7 +2725,7 @@ export default {
 				name: "fusion_scout",
 				description:
 					`Ask the Fusion scout read-only questions about this repository. Runs as an isolated disposable ${SCOUT_AGENT} subagent with read-only tools (read, grep, glob). Pass 1-5 questions; each call answers all of them with path:line citations. At most ${MAX_SCOUT_CALLS} calls per run.`,
-				input: { type: "object", properties: { questions: { type: "array", items: { type: "string", minLength: 1 }, minItems: 1, maxItems: 5 } }, required: ["questions"], additionalProperties: false },
+				input: { type: "object", properties: { questions: { type: "array", items: { type: "string", minLength: 1 }, minItems: 1, maxItems: 5 }, model: { type: "string", enum: ["supervisor"], description: SCOUT_MODEL_PARAMETER_DESCRIPTION } }, required: ["questions"], additionalProperties: false },
 				options: { codemode: false },
 				async execute(input, context) {
 					requireSupervisor(context);
@@ -2737,6 +2747,8 @@ export default {
 					scoutInFlight = true;
 					try {
 					const questions = value.questions as string[];
+					if (value.model !== undefined && value.model !== "supervisor") throw new Error("Invalid Fusion scout input.");
+					const scoutChoice = scoutModelFor(scoutModelSetting, value.model);
 					// Scouting precedes the first delegation, so it lazily creates this
 					// session's run. A scout-only run claims no workspace and makes no
 					// native call until a real delegation submits; the invocation budget
@@ -2778,13 +2790,13 @@ export default {
 					 * the terminal event or a stop retries). */
 					let clearNote: string | undefined;
 					try {
-						const budgetError = run.controller.beginScout();
+						const budgetError = run.controller.beginScout({ escalated: scoutChoice.escalated });
 						if (budgetError) return { content: budgetError };
 						// The invocation counter is advisory budget state; a failed advisory
 						// write must not block a read-only scout. Settlement writes keep
 						// their strict fault guarantees.
 						if (run.lease && !run.persistFlight) { try { await persist(context.sessionID, run); } catch {} }
-						handle = await run.runtime.create(run.handle.owner, { role: "scout", maxToolCalls: MAX_SCOUT_TOOL_CALLS, ...(run.model ? { model: run.model } : {}) });
+						handle = await run.runtime.create(run.handle.owner, { role: "scout", maxToolCalls: MAX_SCOUT_TOOL_CALLS, ...(scoutChoice.model === "executor" && run.model ? { model: run.model } : {}) });
 						run.setContext(handle, context);
 						cap = run.runtime.scoutCap(handle, MAX_SCOUT_TOOL_CALLS);
 						requestId = `Fusion scout ${randomUUID()}`;
@@ -3178,9 +3190,13 @@ export default {
 					// active run required, and no model call — an explicit selection
 					// shares the serialized operation the fusion_configure tool uses.
 					const parsed = parseConfigCommand(args.prompt?.text ?? "");
-					if (parsed.action === "error") throw new Error(`${parsed.message} Usage: /fusion-config [list [filter] | supervisor <provider>/<model> [variant] | <provider>/<model> [variant]]`);
+					if (parsed.action === "error") throw new Error(`${parsed.message} Usage: /fusion-config [list [filter] | supervisor <provider>/<model> [variant] | scout executor|supervisor | <provider>/<model> [variant]]`);
 					if (parsed.action === "show") return await reportCommand(args.sessionID, "Fusion config", await configStatusText(args.sessionID));
 					if (parsed.action === "list") return await reportCommand(args.sessionID, "Fusion config models", await listCatalogModels(parsed.filter));
+					if (parsed.action === "scout") {
+						scoutModelSetting = parsed.setting;
+						return await reportCommand(args.sessionID, "Fusion config", `Fusion scout runs on the ${parsed.setting}'s model${parsed.setting === "supervisor" ? " for every call: scouting costs more" : " (the supervisor can still escalate one call per run)"}.`);
+					}
 					if (parsed.action === "set-supervisor") {
 						// The server-side SDK Context type narrows its session
 						// surface; the runtime domain includes switchModel
