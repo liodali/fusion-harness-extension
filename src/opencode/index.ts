@@ -339,7 +339,8 @@ export default {
 		/** The scout's model: the executor's (default) or the supervisor's. A
 		 * supervisor scout launches without a model, so the subagent runs on
 		 * the parent session's own. */
-		let scoutModelSetting: ScoutModelSetting = "executor";
+		const scoutModelKey = `scout-model/${createHash("sha256").update(ctx.location.directory).digest("hex")}`;
+		let scoutModelSetting: ScoutModelSetting = parseScoutModelSetting(await ctx.storage.get(scoutModelKey)) ?? "executor";
 		let starting = false;
 		let configuring = false;
 		let promptInFlight = false;
@@ -3194,6 +3195,7 @@ export default {
 					if (parsed.action === "show") return await reportCommand(args.sessionID, "Fusion config", await configStatusText(args.sessionID));
 					if (parsed.action === "list") return await reportCommand(args.sessionID, "Fusion config models", await listCatalogModels(parsed.filter));
 					if (parsed.action === "scout") {
+						await ctx.storage.set(scoutModelKey, parsed.setting);
 						scoutModelSetting = parsed.setting;
 						return await reportCommand(args.sessionID, "Fusion config", `Fusion scout runs on the ${parsed.setting}'s model${parsed.setting === "supervisor" ? " for every call: scouting costs more" : " (the supervisor can still escalate one call per run)"}.`);
 					}
