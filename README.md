@@ -24,6 +24,7 @@ flowchart LR
 - **Your choice of models.** Pair a stronger supervisor with a cheaper executor.
 - **Evidence-based review.** Worker reports are checked against the actual Git changes.
 - **Bounded revisions.** Up to three revisions and one final fix.
+- **Mid-run amendments (Pi).** Type while the agent is working and the message is added to the current task, not started as a new one. It reaches the supervisor after the current tool call, so a busy executor finishes its turn first; the revision that applies it does not count toward the three.
 - **Recovery.** Run records and workspace ownership prevent conflicting work after an interruption.
 
 ## Quick start
