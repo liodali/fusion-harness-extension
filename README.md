@@ -24,6 +24,7 @@ flowchart LR
 - **Your choice of models.** Pair a stronger supervisor with a cheaper executor.
 - **Evidence-based review.** Worker reports are checked against the actual Git changes.
 - **Bounded revisions.** Up to three revisions and one final fix.
+- **Scout model.** The scout runs on the executor's model by default; `/fusion-config scout supervisor` moves it to the supervisor's, saved per workspace on OpenCode and Claude Code (on Claude Code: `fusion_configure` role scout, model `executor` or `supervisor`). With the default, the supervisor can still send one scout call per run to its own model, with low thinking on Pi, to check a finding (`fusion_scout` with `model: "supervisor"`).
 - **Mid-run amendments (Pi).** Type while the agent is working and the message is added to the current task, not started as a new one. It reaches the supervisor after the current tool call, so a busy executor finishes its turn first; the revision that applies it does not count toward the three.
 - **Recovery.** Run records and workspace ownership prevent conflicting work after an interruption.
 
@@ -39,7 +40,7 @@ Needs CLI **2.1.287+** and Bun.
 <task>
 ```
 
-You get a live band above the prompt (**Mode**, **Start**, **Models**, **Reset**), the fusion commands, and the executor and scout agents. With Fusion mode on, requests that change files go through the executor and the supervisor's own edits are refused. In that mode the input box turns red, `fusion on` shows beside the permission mode, and the supervisor runs Opus at low effort; the executor runs Sonnet at xhigh. Change any role with `/fusion-config supervisor|executor|scout <model> <effort>`. [More →](docs/install.md#installing-for-claude-code)
+You get a live band above the prompt (**Mode**, **Start**, **Models**, **Reset**; in the desktop app it folds to one **Fusion on/off** button that opens it), the fusion commands, and the executor and scout agents. With Fusion mode on, requests that change files go through the executor and the supervisor's own edits are refused. In that mode the input box turns red, `fusion on` shows beside the permission mode, the supervisor stays on your `/model` selection unless you pick a tier for it, the executor runs Sonnet at xhigh, and the scout follows the executor's model. Change any role with `/fusion-config supervisor|executor|scout <model> <effort>`. [More →](docs/install.md#installing-for-claude-code)
 
 ### OpenCode
 

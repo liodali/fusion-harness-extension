@@ -48,11 +48,12 @@ export const ROLES = ["supervisor", "executor", "scout"];
 export const MODELS = ["haiku", "sonnet", "opus", "fable"];
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 /** What the plugin's agent files carry; a test keeps these in step. */
-export const DEFAULT_MODELS = { supervisor: "opus", executor: "sonnet", scout: "haiku" };
+export const DEFAULT_MODELS = { supervisor: "session", executor: "sonnet", scout: "sonnet" };
 export const DEFAULT_EFFORTS = { supervisor: "low", executor: "xhigh" };
 
-/** "session" leaves the supervisor on the /model selection. */
-const modelsFor = (role) => (role === "supervisor" ? [...MODELS, "session"] : MODELS);
+/** "session" (the supervisor's default) leaves it on the /model selection;
+ * the scout can instead follow the executor (its default) or the supervisor. */
+const modelsFor = (role) => (role === "supervisor" ? [...MODELS, "session"] : role === "scout" ? [...MODELS, "executor", "supervisor"] : MODELS);
 
 export function parseRoleConfig(value) {
 	const config = { models: {}, efforts: {} };
@@ -65,7 +66,17 @@ export function parseRoleConfig(value) {
 
 /** The choice for a role, falling back to the shipped default. */
 export function roleChoice(config, role) {
-	return { model: config.models[role] || DEFAULT_MODELS[role], effort: config.efforts[role] || DEFAULT_EFFORTS[role] };
+	const stored = config.models[role];
+	if (role === "scout" && (!stored || stored === "executor" || stored === "supervisor")) {
+		const followed = roleChoice(config, stored === "supervisor" ? "supervisor" : "executor");
+		return { model: followed.model, effort: config.efforts.scout, follows: stored === "supervisor" ? "supervisor" : "executor" };
+	}
+	return { model: stored || DEFAULT_MODELS[role], effort: config.efforts[role] || DEFAULT_EFFORTS[role] };
+}
+
+/** A tier name for a full model id ("claude-opus-5-5" → "opus"). */
+export function tierOf(modelId) {
+	return MODELS.find((tier) => String(modelId || "").toLowerCase().includes(tier));
 }
 
 /** `/fusion-config [supervisor|executor|scout] [model] [effort]`, or `default`
@@ -84,7 +95,9 @@ export function parseConfigArgs(args) {
 }
 
 const describeRole = (config, role) => {
-	const { model, effort } = roleChoice(config, role);
+	const { model, effort, follows } = roleChoice(config, role);
+	if (follows && !config.models.scout) return "= exec";
+	if (follows === "supervisor") return "= sup";
 	if (model === "session") return "session model";
 	return effort && model !== "haiku" ? `${model}/${effort}` : model;
 };
@@ -153,6 +166,8 @@ export function isRiskyCommand(command) {
 
 let statusCache = { at: 0, value: undefined, text: undefined };
 let configMenuOpen = false;
+/** The band starts folded to one "Fusion on/off" button in the desktop app. */
+let bandOpen = false;
 let menuRole = "executor";
 /** Set only by the operator's /fusion takeover; a reload drops it, which is
  * the safe direction. */
@@ -248,7 +263,8 @@ async function fusionScreen($) {
 		"",
 		"/fusion on | off | takeover",
 		`/fusion-config supervisor|executor|scout [${MODELS.join("|")}] [${EFFORTS.join("|")}] | default`,
-		`The supervisor's choice applies while the mode is on (session model: ${await $.session.model()}; "supervisor session" keeps it).`,
+		"The scout also takes executor (its default) or supervisor, to follow that role's model.",
+		`The supervisor follows your /model selection by default (now ${await $.session.model()}); pick a tier to run it on another model while the mode is on.`,
 	].join("\n");
 }
 
@@ -275,6 +291,7 @@ export function resetStatusCache() {
 	configMenuOpen = false;
 	taskInputOpen = false;
 	menuRole = "executor";
+	bandOpen = false;
 	takeover = false;
 	interactive = true;
 }
@@ -398,7 +415,12 @@ export function register(on) {
 		try {
 			const role = /^(?:fusion-claudecode:)?fusion-(executor|scout)$/.exec(e.subagent_type || "")?.[1];
 			if (role) {
-				const { model, effort } = roleChoice(await readConfig($), role);
+				const config = await readConfig($);
+				let { model, effort, follows } = roleChoice(config, role);
+				// An unpinned scout keeps a model the supervisor passed: that is the
+				// one-per-run escalation to the supervisor's model.
+				if (follows === "executor" && tierOf(e.model)) model = tierOf(e.model);
+				if (model === "session") model = tierOf(await $.session.model()) || "sonnet";
 				launch = { ...e, model, ...(effort && model !== "haiku" ? { effort } : {}) };
 			}
 		} catch {}
@@ -467,7 +489,7 @@ export function register(on) {
 				columnGap: 2,
 				children: [
 					Button({ key: "fusion-role", label: `${menuRole} ⇄`, hotkey: "r", plain: true, onPress: () => { menuRole = nextRole(); redraw(); } }),
-					...modelsFor(menuRole).map((model, index) => Button({ key: `fusion-${model}`, label: model, hotkey: String(index + 1), plain: true, dimColor: model !== current.model, onPress: () => pick(model) })),
+					...modelsFor(menuRole).map((model, index) => Button({ key: `fusion-${model}`, label: model, hotkey: String(index + 1), plain: true, dimColor: model !== (config.models[menuRole] || (menuRole === "scout" ? "executor" : DEFAULT_MODELS[menuRole])), onPress: () => pick(model) })),
 					Button({ key: "fusion-effort", label: `effort ${current.effort || "default"} ⇄`, hotkey: "e", plain: true, onPress: async () => { await saveChoice($, { role: menuRole, effort: nextEffort() }); redraw(); } }),
 					Button({ key: "fusion-config-cancel", label: "cancel", hotkey: "c", plain: true, onPress: () => { configMenuOpen = false; redraw(); } }),
 				],
@@ -475,10 +497,19 @@ export function register(on) {
 		}
 
 		const modeOn = await isModeOn($);
+		const modeLabel = modeOn ? (takeover ? "Fusion takeover" : "Fusion on") : "Fusion off";
+		const foldable = e.surface !== undefined && e.surface !== "terminal";
+		if (foldable && !bandOpen) {
+			return Box({
+				flexDirection: "row",
+				children: [Button({ key: "fusion-expand", label: `${modeLabel} ▸`, hotkey: "f", plain: true, dimColor: !modeOn, onPress: () => { bandOpen = true; redraw(); } })],
+			});
+		}
 		return Box({
 			flexDirection: "row",
 			columnGap: 2,
 			children: [
+				...(foldable ? [Button({ key: "fusion-collapse", label: "▾", hotkey: "f", plain: true, onPress: () => { bandOpen = false; configMenuOpen = false; taskInputOpen = false; redraw(); } })] : []),
 				Text({ children: [`${modeOn ? (takeover ? "[takeover] " : "[ON] ") : "[off] "}${bandSummary(status)} · ${roleLine(config)}`] }),
 				Button({ key: "fusion-mode", label: modeOn ? "Mode off" : "Mode on", hotkey: "m", plain: true, onPress: async () => { await setMode($, !modeOn); redraw(); } }),
 				Button({ key: "fusion-start", label: "Start", hotkey: "s", plain: true, onPress: () => { taskInputOpen = true; configMenuOpen = false; redraw(); } }),

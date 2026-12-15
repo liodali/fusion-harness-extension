@@ -1,4 +1,4 @@
-import { MAX_REVISIONS, MAX_SCOUT_CALLS } from "../limits.ts";
+import { MAX_REVISIONS, MAX_SCOUT_CALLS, MAX_SUPERVISOR_SCOUT_CALLS } from "../limits.ts";
 
 export type DelegationAction = "execute" | "revise" | "final_fix" | "resume";
 export type FusionPhase = "idle" | "planning" | "executing" | "reviewing" | "revising" | "finalizing" | "scouting" | "complete" | "failed";
@@ -23,6 +23,8 @@ export interface LifecycleState extends DelegationState {
 	executorBrief?: string;
 	settleNudges: number;
 	scoutCalls: number;
+	/** Scout calls this run that escalated to the supervisor's model. */
+	supervisorScoutCalls?: number;
 }
 
 /** Validate persisted state before restoring guards or budgets. */
@@ -33,7 +35,8 @@ export function isLifecycleState(value: unknown): value is LifecycleState {
 		["revisions", "scoutCalls", "settleNudges"].every((key) => Number.isSafeInteger(state[key]) && (state[key] as number) >= 0) &&
 		["idle", "planning", "executing", "reviewing", "revising", "finalizing", "scouting", "complete", "failed"].includes(state.phase as string) &&
 		[state.task, state.originalTask, state.executorBrief].every((v) => v === undefined || typeof v === "string") &&
-		(state.amendmentPending === undefined || typeof state.amendmentPending === "boolean");
+		(state.amendmentPending === undefined || typeof state.amendmentPending === "boolean") &&
+		(state.supervisorScoutCalls === undefined || (Number.isSafeInteger(state.supervisorScoutCalls) && (state.supervisorScoutCalls as number) >= 0));
 }
 
 export function delegationError(state: DelegationState, action: DelegationAction): string | undefined {
@@ -45,6 +48,12 @@ export function delegationError(state: DelegationState, action: DelegationAction
 	if (action === "revise" && !state.amendmentPending && state.revisions >= MAX_REVISIONS) return `Revision limit reached: at most ${MAX_REVISIONS} revisions are allowed. Take over the implementation yourself.`;
 	if (action === "resume" && !state.resumePending) return 'Nothing to resume: action "resume" is only valid right after /fusion-resume restores a durable run.';
 	return undefined;
+}
+
+export function supervisorScoutLimitError(calls: number | undefined): string | undefined {
+	return (calls ?? 0) >= MAX_SUPERVISOR_SCOUT_CALLS
+		? `Supervisor scout limit reached: at most ${MAX_SUPERVISOR_SCOUT_CALLS} scout call per run can use the supervisor's model. Ask without model "supervisor", or check the finding yourself.`
+		: undefined;
 }
 
 export function scoutLimitError(calls: number): string | undefined {

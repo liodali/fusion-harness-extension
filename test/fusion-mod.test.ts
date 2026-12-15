@@ -109,7 +109,9 @@ describe("the Fusion mod", () => {
 		expect(JSON.parse(files[".claude/fusion-config.json"])).toEqual({ supervisor: "session", executor: "opus", scout: "sonnet", effort: { supervisor: "medium", executor: "high" } });
 		expect(await configure("executor default")).toContain("executor    sonnet/xhigh (default)");
 		expect(await configure("gpt-5")).toContain("Use /fusion-config");
-		expect(await configure("supervisor default")).toContain("supervisor  opus/low (default)");
+		expect(await configure("supervisor default")).toContain("supervisor  session model (default)");
+		expect(await configure("scout default")).toContain("scout       = exec (default)");
+		expect(await configure("scout supervisor")).toContain("scout       = sup");
 		expect(recorded.promptSubmits).toHaveLength(0);
 		expect(parseConfigArgs("executor session")).toBeUndefined();
 		expect(parseConfigArgs("opus sonnet")).toBeUndefined();
@@ -120,7 +122,10 @@ describe("the Fusion mod", () => {
 		const hook = recorded.events.find((entry) => entry.event === "tool.call" && (entry.matcher as { tool: string }).tool === "Agent")!;
 		const launch = (input: Record<string, unknown>) => hook.handler($, input, (value: unknown) => value) as Promise<{ model?: string; effort?: string; subagent_type?: string }>;
 		expect(await launch({ subagent_type: "fusion-claudecode:fusion-executor", model: "haiku" })).toMatchObject({ model: "opus", effort: "xhigh" });
-		expect(await launch({ subagent_type: "fusion-claudecode:fusion-scout" })).toEqual({ subagent_type: "fusion-claudecode:fusion-scout", model: "haiku" });
+		// The scout follows the executor's model, keeping its own effort.
+		expect(await launch({ subagent_type: "fusion-claudecode:fusion-scout" })).toEqual({ subagent_type: "fusion-claudecode:fusion-scout", model: "opus" });
+		// The once-per-run escalation the supervisor passes is kept.
+		expect((await launch({ subagent_type: "fusion-scout", model: "fable" })).model).toBe("fable");
 		expect((await launch({ subagent_type: "general-purpose" })).model).toBeUndefined();
 	});
 
@@ -162,10 +167,11 @@ describe("the Fusion mod", () => {
 		const main = { model: "claude-sonnet-5-5", effort: "medium" };
 		expect(await step(main)).toEqual(main);
 		await commandEntry("fusion").handler($, { args: "on" }, next);
+		// By default the supervisor stays on the /model selection.
+		expect(await step(main)).toEqual(main);
+		files[".claude/fusion-config.json"] = JSON.stringify({ supervisor: "opus" });
 		expect(await step(main)).toEqual({ model: "opus", effort: "low" });
 		expect(await step({ ...main, agentId: "agent-1" })).toEqual({ ...main, agentId: "agent-1" });
-		files[".claude/fusion-config.json"] = JSON.stringify({ supervisor: "session" });
-		expect(await step(main)).toEqual(main);
 	});
 
 	test("the mode turns the custom theme's input lines red, shows beside the permission mode, and restores", async () => {
@@ -336,5 +342,21 @@ describe("the Fusion mod (guard registration detail)", () => {
 		const { recorded } = recordedSetup();
 		const guarded = recorded.events.filter((entry) => entry.event === "tool.call").map((entry) => (entry.matcher as { tool: string }).tool);
 		expect(guarded.sort()).toEqual(["Agent", "Bash", "Edit", "NotebookEdit", "Write"]);
+	});
+	test("in the desktop app the band folds to one Fusion on/off button that expands on click", async () => {
+		const { $, next, renderEntry, commandEntry } = recordedSetup(snapshot);
+		type Node = { kind: string; key?: string; label?: string; onPress?: () => unknown };
+		const draw = async (surface?: string) => ((await renderEntry.handler($, { component: "AbovePrompt", surface }, next)) as { children: Node[] }).children;
+		expect((await draw("desktop")).map((node) => node.label)).toEqual(["Fusion off ▸"]);
+		expect((await draw("terminal")).some((node) => node.key === "fusion-mode")).toBe(true);
+		expect((await draw()).some((node) => node.key === "fusion-collapse")).toBe(false);
+		await commandEntry("fusion").handler($, { args: "on" }, next);
+		const folded = await draw("desktop");
+		expect(folded[0].label).toBe("Fusion on ▸");
+		await folded[0].onPress!();
+		const open = await draw("desktop");
+		expect(open.map((node) => node.key)).toContain("fusion-mode");
+		await open.find((node) => node.key === "fusion-collapse")!.onPress!();
+		expect((await draw("desktop")).map((node) => node.key)).toEqual(["fusion-expand"]);
 	});
 });

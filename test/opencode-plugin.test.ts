@@ -2684,6 +2684,24 @@ describe("/fusion-config command", () => {
 		expect((await tools.get("fusion_status")!.execute({}, context("one"))).content).toBe("No Fusion run in this session.");
 	});
 
+	test("scout executor|supervisor is saved for the location", async () => {
+		const { config, published, storage, close } = await harness();
+		await config.execute({ sessionID: "one", prompt: { text: "scout supervisor" } });
+		expect(published.at(-1)!.text).toContain("runs on the supervisor's model");
+		await expect(config.execute({ sessionID: "one", prompt: { text: "scout opus" } })).rejects.toThrow("executor or supervisor");
+		close.close();
+		const restarted = await setupTest({
+			location: { directory: "/workspace" },
+			model: { list: async () => ({ data: [] }) },
+			session: { context: async () => [], hook: async () => {}, synthetic: async (input) => { published.push(input); } },
+			command: { list: async () => ({ data: [] }), transform: async (callback) => { await callback({ add: (command) => { if (command.name === "fusion-config") void command.execute({ sessionID: "two", prompt: { text: "" } }); } }); } },
+			tool: { hook: async () => {}, list: async () => [{ id: "subagent", execute: async () => ({}) }], transform: async () => {} },
+		}, storage);
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(published.at(-1)!.text).toContain("Scout model: the supervisor's.");
+		restarted.close();
+	});
+
 	test("list shows validated choices with variants, filters, hides disabled entries, and bounds output", async () => {
 		const many = [...catalogData(), ...Array.from({ length: 45 }, (_, index) => ({ providerID: "bulk", id: `m${index}`, name: `Bulk ${index}`, status: "active", enabled: true, cost: [] }))];
 		const { config, published } = await harness(many);

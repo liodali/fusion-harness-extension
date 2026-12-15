@@ -1,7 +1,7 @@
 ---
 name: fusion-scout
 description: The Fusion scout: a read-only investigator for the Fusion supervisor protocol. Delegate to it exactly the questions the fusion_scout tool returns. Its tool allowlist is read-only by construction.
-model: haiku
+model: sonnet
 tools: Read, Grep, Glob, WebFetch, WebSearch
 ---
 

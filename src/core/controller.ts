@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { delegationError, scoutLimitError, type DelegationAction, type FusionPhase, type LifecycleState } from "./workflow.ts";
+import { delegationError, scoutLimitError, supervisorScoutLimitError, type DelegationAction, type FusionPhase, type LifecycleState } from "./workflow.ts";
 import { needsContinuation } from "../settle.ts";
 import { buildAmendmentPrompt, buildExecutorPrompt, buildFinalFixPrompt, buildRevisionPrompt } from "../prompts.ts";
 import { parseExecutorReport } from "../report.ts";
@@ -240,10 +240,14 @@ export class FusionController {
 		if (this.state.executed || this.state.delegating) this.state.amendmentPending = true;
 	}
 
-	beginScout(): string | undefined {
-		const error = scoutLimitError(this.state.scoutCalls);
-		if (!error) this.state.scoutCalls += 1;
-		return error;
+	/** Admit one scout call; an escalated call also spends the run's
+	 * supervisor scout budget. */
+	beginScout(options?: { escalated?: boolean }): string | undefined {
+		const error = scoutLimitError(this.state.scoutCalls) ?? (options?.escalated ? supervisorScoutLimitError(this.state.supervisorScoutCalls) : undefined);
+		if (error) return error;
+		this.state.scoutCalls += 1;
+		if (options?.escalated) this.state.supervisorScoutCalls = (this.state.supervisorScoutCalls ?? 0) + 1;
+		return undefined;
 	}
 
 	start(task: string, options?: { preserveScoutCalls?: boolean }): void {
@@ -255,13 +259,14 @@ export class FusionController {
 		// Scouting that preceded the run start belongs to the same session run, so
 		// its invocation budget can survive initialization; a plain start resets it.
 		const scouted = options?.preserveScoutCalls ? this.state.scoutCalls : 0;
+		const escalated = options?.preserveScoutCalls ? this.state.supervisorScoutCalls ?? 0 : 0;
 		this.initializeRun(task);
-		if (options?.preserveScoutCalls) this.state.scoutCalls = scouted;
+		if (options?.preserveScoutCalls) { this.state.scoutCalls = scouted; this.state.supervisorScoutCalls = escalated; }
 	}
 
 	private initializeRun(task: string): void {
 		Object.assign(this.state, { runActive: true, phase: "planning", task, originalTask: task, executorBrief: undefined,
-			revisions: 0, finalFixUsed: false, executed: false, settleNudges: 0, scoutCalls: 0, resumePending: false, amendmentPending: false });
+			revisions: 0, finalFixUsed: false, executed: false, settleNudges: 0, scoutCalls: 0, supervisorScoutCalls: 0, resumePending: false, amendmentPending: false });
 	}
 
 	prepareExecution(brief: string): void {
@@ -301,7 +306,7 @@ export class FusionController {
 
 	/** Deactivate presentation state while retaining the current task metadata. */
 	deactivate(): void {
-		Object.assign(this.state, { runActive: false, phase: "idle", settleNudges: 0, scoutCalls: 0, resumePending: false, amendmentPending: false });
+		Object.assign(this.state, { runActive: false, phase: "idle", settleNudges: 0, scoutCalls: 0, supervisorScoutCalls: 0, resumePending: false, amendmentPending: false });
 	}
 
 	restore(run: { task: string; originalTask?: string; brief: string; revisions: number; finalFixUsed?: boolean; manifest?: { state?: { amendmentPending?: boolean } } }, resumePending: boolean): void {
@@ -329,7 +334,7 @@ export class FusionController {
 		const error = this.resetError();
 		if (error) throw new Error(error);
 		Object.assign(this.state, { runActive: false, phase: "idle", task: undefined, originalTask: undefined, executorBrief: undefined,
-			revisions: 0, finalFixUsed: false, executed: false, delegating: false, settleNudges: 0, scoutCalls: 0, resumePending: false, amendmentPending: false });
+			revisions: 0, finalFixUsed: false, executed: false, delegating: false, settleNudges: 0, scoutCalls: 0, supervisorScoutCalls: 0, resumePending: false, amendmentPending: false });
 		this.pendingTurn = undefined;
 		this.outcomeUnknown = false;
 	}

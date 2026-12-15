@@ -42,6 +42,7 @@ import {
 import { snapshotWorkspace, snapshotWorkspaceAfter, workspaceDiffStat, workspaceEvidenceRefs, type GitExec } from "./workspace/evidence.ts";
 import {
 	MAX_SCOUT_TOOL_CALLS,
+	MAX_SUPERVISOR_SCOUT_CALLS,
 	RENDER_THROTTLE_MS,
 	TOOL_STREAM_TAIL_LINES,
 	TRANSCRIPT_TAIL_LINES,
@@ -99,7 +100,7 @@ import {
 } from "./thinking.ts";
 import { createThrottle } from "./throttle.ts";
 import { normalizeTaskSize } from "./core/task-size.ts";
-import { formatScoutResponse } from "./core/scout.ts";
+import { formatScoutResponse, parseScoutModelSetting, SCOUT_MODEL_PARAMETER_DESCRIPTION, scoutModelFor, type ScoutModelSetting } from "./core/scout.ts";
 import {
 	addUsage,
 	aggregateAssistantUsage,
@@ -169,6 +170,8 @@ interface FusionState {
 	supervisorThinking: ThinkingLevel;
 	executorThinking: ThinkingLevel;
 	scoutThinking: ThinkingLevel;
+	/** The scout's model: the executor's (default) or the supervisor's. */
+	scoutModel: ScoutModelSetting;
 	executorBrief?: string;
 	executorBackend: ExecutorBackendKind;
 	executorHandle?: ExecutorHandle;
@@ -197,6 +200,7 @@ interface FusionState {
 	delegationStartedAt?: number;
 	resumePending: boolean;
 	amendmentPending?: boolean;
+	supervisorScoutCalls?: number;
 	/** Session-scoped run limits configured before any run record exists
 	 * (scout-only phase, or /fusion-budget before a run). Copied into the
 	 * run record when it materializes. */
@@ -260,6 +264,7 @@ export default function (pi: ExtensionAPI) {
 		supervisorThinking: "off",
 		executorThinking: "off",
 		scoutThinking: "off",
+		scoutModel: "executor",
 		executorUsed: false,
 		scoutCalls: 0,
 		scoutMs: 0,
@@ -629,7 +634,7 @@ export default function (pi: ExtensionAPI) {
 			snapshot.manifest = readRunManifest({ ...prior,
 				state: { runActive: state.runActive, phase: state.phase, task: state.task, originalTask: state.originalTask, executorBrief: state.executorBrief,
 					revisions: state.revisions, finalFixUsed: state.finalFixUsed, executed: state.executed, delegating: !!pending && state.delegating,
-					resumePending: state.resumePending, scoutCalls: state.scoutCalls, settleNudges: state.settleNudges, amendmentPending: state.amendmentPending ?? false },
+					resumePending: state.resumePending, scoutCalls: state.scoutCalls, supervisorScoutCalls: state.supervisorScoutCalls ?? 0, settleNudges: state.settleNudges, amendmentPending: state.amendmentPending ?? false },
 				worker: (state.executorHandle?.resumeRef() ? { owner: prior.owner, runtime: state.executorSessionBackend ?? state.executorBackend, id: state.executorHandle.resumeRef()! } : prior.worker),
 				pending, recovery: pending ? "pending" : controller.uncertain ? "manual" : snapshot.status === "done" || snapshot.status === "failed" ? "settled" : "manual", lastResult: lastWorkerResult,
 				...(legacy !== undefined ? { adapterData: { ...prior.adapterData, legacyPi: { ...legacy,
@@ -1754,9 +1759,10 @@ export default function (pi: ExtensionAPI) {
 		name: "fusion_scout",
 		label: "Fusion Scout",
 		description:
-			"Ask the Fusion scout read-only questions about this repository. Runs on the cheap executor model in an isolated session with read-only tools (read, grep, find, ls). Pass 1-5 questions; each call answers all of them with path:line citations. At most 4 calls per run.",
+			"Ask the Fusion scout read-only questions about this repository. Runs on the configured scout model (the executor's by default) in an isolated session with read-only tools (read, grep, find, ls). Pass 1-5 questions; each call answers all of them with path:line citations. At most 4 calls per run.",
 		parameters: Type.Object({
 			questions: Type.Array(Type.String({ minLength: 1 }), { minItems: 1, maxItems: 5 }),
+			model: Type.Optional(Type.Literal("supervisor", { description: SCOUT_MODEL_PARAMETER_DESCRIPTION })),
 		}),
 		async execute(_toolCallId, params, signal, onUpdate, ctx): Promise<AgentToolResult<FusionScoutDetails>> {
 			let scoutTranscript: string[] = [];
@@ -1823,13 +1829,19 @@ export default function (pi: ExtensionAPI) {
 			if (!state.executorModel) {
 				return respond("No fusion executor model configured. Run /fusion-config first.");
 			}
+			const scoutChoice = scoutModelFor(state.scoutModel, params.model);
+			const scoutModel = scoutChoice.model === "supervisor" ? state.supervisorModel : state.executorModel;
+			if (!scoutModel) return respond("No Fusion supervisor model configured for the scout. Run /fusion-config supervisor <provider>/<model> first.");
+			// An escalated call is a one-off check: it runs with low thinking
+			// to keep the stronger model's cost and time bounded.
+			const scoutLevel = supportedThinkingLevel(scoutChoice.escalated ? "low" : state.scoutThinking, getSupportedThinkingLevels(scoutModel));
 
-			const scoutError = controller.beginScout();
+			const scoutError = controller.beginScout({ escalated: scoutChoice.escalated });
 			if (scoutError) return respond(scoutError);
 			const scoutStartedAt = controller.now();
 			const previousPhase = state.phase;
 			setPhase(ctx, "scouting");
-			appendScoutProgress(`[scout] Scouting ${params.questions.length} question(s) with ${executorLabel()}`);
+			appendScoutProgress(`[scout] Scouting ${params.questions.length} question(s) with ${modelLabel(scoutModel)}${scoutChoice.escalated ? " (supervisor check)" : ""}`);
 			emit(scoutTranscriptText());
 			activeScoutAgent = { interrupt: () => { scoutStop.abort(); return scoutWorkerFlight; } };
 			try {
@@ -1857,8 +1869,8 @@ export default function (pi: ExtensionAPI) {
 				armBudgetTimer(ctx);
 				const result = await (await activeBackend()).scout({
 					cwd: ctx.cwd,
-					model: state.executorModel,
-					thinking: state.scoutThinking,
+					model: scoutModel,
+					thinking: scoutLevel,
 					prompt: buildScoutPrompt(params.questions),
 					maxToolCalls: MAX_SCOUT_TOOL_CALLS,
 					signal: scoutSignal,
@@ -1882,7 +1894,7 @@ export default function (pi: ExtensionAPI) {
 				state.scoutUsage = addUsage(state.scoutUsage, usage);
 				// The scout turn's observed usage and active time land in the
 				// run's budget (or the session budget before a record exists).
-				recordBudgetTurn("scout", usage, state.executorModel?.provider, commitBudgetClock());
+				recordBudgetTurn("scout", usage, scoutModel.provider, commitBudgetClock());
 				// Shared response policy: capping, truncation, status line, and usage.
 				// The adapter keeps its transcript, details, and rendering behavior.
 				const status = result.stopReason === "error" ? "error" : result.stopReason === "aborted" ? "cancelled" : "completed";
@@ -1912,7 +1924,7 @@ export default function (pi: ExtensionAPI) {
 				renderThrottle.flush();
 				// A scout turn that ended without a usage reading is a coverage
 				// gap: its spend stays unknown, never zero.
-				recordBudgetTurn("scout", undefined, state.executorModel?.provider, commitBudgetClock());
+				recordBudgetTurn("scout", undefined, scoutModel.provider, commitBudgetClock());
 				return respond(`Fusion scout failed: ${message}`, message);
 			} finally {
 				state.scoutMs += controller.now() - scoutStartedAt;
@@ -2339,7 +2351,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand("fusion-config", {
-		description: "Show, list, or select Fusion models [show | list [filter] | supervisor|executor <provider>/<model> [thinking]]",
+		description: "Show, list, or select Fusion models [show | list [filter] | supervisor|executor <provider>/<model> [thinking] | scout executor|supervisor]",
 		handler: async (args, ctx) => {
 			if (changingMode) { ctx.ui.notify("Fusion mode change is in progress.", "error"); return; }
 			if (controller.uncertain) { ctx.ui.notify("Fusion has an uncertain executor turn; configuration is locked until recovery.", "error"); return; }
@@ -2350,7 +2362,7 @@ export default function (pi: ExtensionAPI) {
 				// inspect the configuration without entering the selection chain.
 				const budget = budgetPolicy();
 				notify(
-					`Fusion mode ${state.modeEnabled ? "enabled" : "disabled"} | supervisor ${state.supervisorModel ? `${modelLabel(state.supervisorModel)} (${priceText(state.supervisorModel)}, thinking ${state.supervisorThinking})` : "none"} | executor ${state.executorModel ? `${modelLabel(state.executorModel)} (${priceText(state.executorModel)}, thinking ${state.executorThinking}, scout thinking ${state.scoutThinking})` : "none"} | backend ${state.executorBackend} | budget ${budget ? "configured" : "unlimited"} | cohort ${RECENT_MODEL_COHORT}`,
+					`Fusion mode ${state.modeEnabled ? "enabled" : "disabled"} | supervisor ${state.supervisorModel ? `${modelLabel(state.supervisorModel)} (${priceText(state.supervisorModel)}, thinking ${state.supervisorThinking})` : "none"} | executor ${state.executorModel ? `${modelLabel(state.executorModel)} (${priceText(state.executorModel)}, thinking ${state.executorThinking}, scout thinking ${state.scoutThinking})` : "none"} | scout model ${state.scoutModel} | backend ${state.executorBackend} | budget ${budget ? "configured" : "unlimited"} | cohort ${RECENT_MODEL_COHORT}`,
 					"info",
 				);
 				notify("Selection: /fusion-config list [filter] | /fusion-config supervisor|executor <provider>/<model> [thinking] | /fusion-config select (interactive dialogs) — /fusion-mode also selects when models are unset.", "info");
@@ -2439,6 +2451,14 @@ export default function (pi: ExtensionAPI) {
 					warmExecutor(ctx);
 					notify(`Fusion executor set to ${modelLabel(model)} (${priceText(model)}, thinking ${thinking}); scout thinking ${state.scoutThinking}.`, "info");
 				}
+				updateWidget(ctx);
+				return;
+			}
+			if (tokens[0] === "scout") {
+				const setting = parseScoutModelSetting(tokens[1]);
+				if (!setting || tokens.length > 2) { notify("Usage: /fusion-config scout executor|supervisor. The scout's thinking follows /fusion-config executor.", "error"); return; }
+				state.scoutModel = setting;
+				notify(`Fusion scout runs on the ${setting}'s model${setting === "supervisor" ? " for every call: scouting costs more" : " (the supervisor can still escalate one call per run)"}.`, "info");
 				updateWidget(ctx);
 				return;
 			}
@@ -2637,7 +2657,7 @@ export default function (pi: ExtensionAPI) {
 			const waiting = runWaitLine() ? ` | ${runWaitLine()}` : "";
 			const waitCapability = " | executor waits: not observable on this host (executor sessions have no host permission gates or UI); supervisor-session prompts are observed while a run is active";
 			ctx.ui.notify(
-				`Fusion mode ${mode} | cohort ${RECENT_MODEL_COHORT} | supervisor ${supervisor} | executor ${executor} | phase ${state.phase} | revisions ${state.revisions}/${MAX_REVISIONS} | final fix ${state.finalFixUsed ? 1 : 0}/${MAX_FINAL_FIXES} | scout calls ${state.scoutCalls}/${MAX_SCOUT_CALLS} | scout thinking ${state.scoutThinking} | scout usage ${formatUsageSummary(state.scoutUsage)} | supervisor usage ${formatUsageSummary(state.supervisorUsage)} | executor usage ${formatUsageSummary(state.executorUsage)} | executor activity ${state.executorActivity ?? "-"} | backend ${state.executorBackend}${controller.uncertain ? " | executor outcome uncertain" : ""}${stopped}${budget}${waiting}${waitCapability}${ownership}${recoverySegment}${lastTimings}`,
+				`Fusion mode ${mode} | cohort ${RECENT_MODEL_COHORT} | supervisor ${supervisor} | executor ${executor} | phase ${state.phase} | revisions ${state.revisions}/${MAX_REVISIONS} | final fix ${state.finalFixUsed ? 1 : 0}/${MAX_FINAL_FIXES} | scout calls ${state.scoutCalls}/${MAX_SCOUT_CALLS} (supervisor ${state.supervisorScoutCalls ?? 0}/${MAX_SUPERVISOR_SCOUT_CALLS}) | scout model ${state.scoutModel} | scout thinking ${state.scoutThinking} | scout usage ${formatUsageSummary(state.scoutUsage)} | supervisor usage ${formatUsageSummary(state.supervisorUsage)} | executor usage ${formatUsageSummary(state.executorUsage)} | executor activity ${state.executorActivity ?? "-"} | backend ${state.executorBackend}${controller.uncertain ? " | executor outcome uncertain" : ""}${stopped}${budget}${waiting}${waitCapability}${ownership}${recoverySegment}${lastTimings}`,
 				"info",
 			);
 		},
