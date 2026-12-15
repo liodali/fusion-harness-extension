@@ -342,7 +342,7 @@ export async function createClaudeSidecar(fusionVersion: string, deps: ClaudeSid
 			if (error) throw new Error(error);
 			const pending = active.controller.pending;
 			if (!pending) throw new Error("Fusion delegation lost its pending request identity.");
-			if (action === "execute") active.controller.startExecution(active.controller.state.task ?? brief, brief);
+			if (action === "execute") active.controller.startExecution(active.controller.state.originalTask ?? active.controller.state.task ?? brief, brief);
 			active.controller.setPhase(action === "execute" ? "executing" : action === "revise" ? "revising" : "finalizing");
 			active.model = (await readRoleModels()).executor;
 			active.before = await snapshotWorkspace(workspace, gitExec);
@@ -410,6 +410,18 @@ export async function createClaudeSidecar(fusionVersion: string, deps: ClaudeSid
 			const files = report.files_changed.map((file) => `${file.path} (${file.change})`).join("; ");
 			const checks = report.checks.map((check) => `${check.command}: ${check.result}${check.note ? ` (${check.note})` : ""}`).join("; ");
 			return textResult(`Fusion delegation settled as completed (request ${pending.requestId}). Report status: ${report.status}. Summary: ${report.summary}\nFiles: ${files || "(none claimed)"} — ${evidenceNote}.\nChecks: ${checks || "(none reported)"}\nBlockers: ${report.blockers.join("; ") || "(none)"}\n\nNext: audit the working tree and the report yourself; then fusion_delegate revise (up to three) or final_fix (once), or fusion_reset when the run is done. Usage is not observed on this host: no token or cost figures are claimed.`);
+		}),
+		tool("fusion_amend", "Record something the user added while the Fusion run is in progress. It becomes part of the run's task; if the executor was already delegated to, the next fusion_delegate revise (which does not count toward the revision limit) or final_fix carries it. Pass the user's words verbatim.", { type: "object", properties: { text: { type: "string", description: "The user's addition, verbatim." } }, required: ["text"] }, async (input) => {
+			const active = ensureRun();
+			const text = typeof input.text === "string" ? input.text.trim() : "";
+			if (!text) throw new Error("Pass the user's addition as text.");
+			const { phase } = active.controller.state;
+			if (phase === "complete" || phase === "failed") throw new Error("This Fusion run is finished; treat the message as a new request.");
+			active.controller.amend(text);
+			await persist(active);
+			return textResult(active.controller.state.amendmentPending
+				? "Recorded. The executor has already been delegated to: send this change with fusion_delegate action \"revise\" (it does not count toward the revision limit), and check it in your final audit."
+				: "Recorded. Include it in the brief when you delegate, and check it in your final audit.");
 		}),
 		tool("fusion_stop", "Stop the outstanding delegation: the retained request is settled as cancelled and the supervisor decides the next step. The workspace stays owned until fusion_reset.", { type: "object", properties: { reason: { type: "string", description: "Why the delegation is stopped." } } }, async (input) => {
 			const active = ensureRun();

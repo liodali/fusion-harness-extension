@@ -25,7 +25,7 @@ flowchart LR
 - **Evidence-based review.** Worker reports are checked against the actual Git changes.
 - **Bounded revisions.** Up to three revisions and one final fix.
 - **Scout model.** The scout runs on the executor's model by default; `/fusion-config scout supervisor` moves it to the supervisor's, saved per workspace on OpenCode and Claude Code (on Claude Code: `fusion_configure` role scout, model `executor` or `supervisor`). With the default, the supervisor can still send one scout call per run to its own model, with low thinking on Pi, to check a finding (`fusion_scout` with `model: "supervisor"`).
-- **Mid-run amendments (Pi).** Type while the agent is working and the message is added to the current task, not started as a new one. It reaches the supervisor after the current tool call, so a busy executor finishes its turn first; the revision that applies it does not count toward the three.
+- **Mid-run amendments.** A message you send while a run is in progress is added to the current task, not started as a new one. The revision that applies it does not count toward the three. On Pi this applies to what you type while the agent works; on OpenCode to any message sent to the run's session; on Claude Code the plugin asks the supervisor to record it with `fusion_amend`, from its next step.
 - **Recovery.** Run records and workspace ownership prevent conflicting work after an interruption.
 
 ## Quick start

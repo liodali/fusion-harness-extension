@@ -56,6 +56,8 @@ export const EFFORTS: string[];
 export const DEFAULT_MODELS: Record<Role, string>;
 export const DEFAULT_EFFORTS: { supervisor: string; executor: string };
 export const MODE_CONTEXT: string;
+export const AMENDMENT_CONTEXT: string;
+export function runInProgress(status: StatusSnapshot | undefined): boolean;
 export function redTheme(source: { overrides?: Record<string, string> } & Record<string, unknown>): { overrides: Record<string, string> } & Record<string, unknown>;
 export function unpaintedTheme(current: string, painted: { original: string; written: string }): string;
 export function parseRoleConfig(value: unknown): RoleConfig;

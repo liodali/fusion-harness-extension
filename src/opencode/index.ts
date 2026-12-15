@@ -3,7 +3,7 @@ import { createManifestStore, readRunManifest, translateOpenCodeV1, type RunMani
 import { ActiveClock, addActiveTime, type BudgetRole, createRunBudget, describeRunBudget, evaluateRunBudget, readRunBudget, type RunBudget, recordRoleUsage, remainingActiveMs } from "../core/budget.ts";
 import { readRunControlPolicy, type RunControlPolicy } from "../core/run-control.ts";
 import { canonicalWorkspace, openWorkspaceRegistry, type WorkspaceLease } from "../workspace/ownership.ts";
-import { EXECUTOR_SYSTEM_PROMPT, MAX_SCOUT_CALLS, buildScoutPrompt, buildSupervisorPrompt, isSummaryHeadingLine } from "../prompts.ts";
+import { EXECUTOR_SYSTEM_PROMPT, MAX_SCOUT_CALLS, buildAmendmentMessage, buildScoutPrompt, buildSupervisorPrompt, isSummaryHeadingLine } from "../prompts.ts";
 import { MAX_SCOUT_TOOL_CALLS, formatScoutResponse, parseScoutModelSetting, SCOUT_MODEL_PARAMETER_DESCRIPTION, scoutCapDecision, scoutModelFor, type ScoutModelSetting } from "../core/scout.ts";
 import { MAX_REVISIONS } from "../limits.ts";
 import { getOutputPrice, isModelInTier, type FusionModelTier } from "../pricing.ts";
@@ -873,6 +873,26 @@ export default {
 			if (decision === "terminate") guard.terminate();
 			throw new Error("Tool call limit reached. Answer now with what you have.");
 		});
+		// Mid-run amendments: a message the operator sends to a session whose
+		// Fusion run is still going is part of that run, not a new task. It is
+		// recorded on the run (so the next revise or final_fix carries it, free
+		// of the revision limit) and handed to the supervisor marked as such.
+		// Registered before "context" so hosts that record one callback per
+		// hook name keep the context hook. Hosts without the prompt hook keep
+		// the old behavior: the supervisor reads the message unmarked.
+		try {
+			await (ctx.session.hook as unknown as (name: "prompt", callback: (event: { sessionID?: string; messageID?: string; prompt?: { text?: string } }) => Promise<void>) => Promise<unknown>)("prompt", async (event) => {
+				const run = runs.get(event.sessionID ?? "");
+				const text = event.prompt?.text;
+				if (!run || typeof text !== "string" || !text.trim() || text.trimStart().startsWith("/")) return;
+				if (String(event.messageID ?? "").startsWith("msg_fusion")) return;
+				const state = run.controller.state;
+				if (!state.runActive || state.phase === "complete" || state.phase === "failed") return;
+				run.controller.amend(text);
+				event.prompt!.text = buildAmendmentMessage(text);
+				if (run.lease) await persist(event.sessionID!, run).catch(() => {});
+			});
+		} catch { /* no prompt hook on this host */ }
 		await ctx.session.hook("context", (event) => {
 			// Bind the session's latest turn to its agent: completion events are
 			// only handled for turns the Fusion agent drove.
