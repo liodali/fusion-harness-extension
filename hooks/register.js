@@ -53,6 +53,9 @@ export const DEFAULT_EFFORTS = { supervisor: "low", executor: "xhigh" };
 
 /** "session" (the supervisor's default) leaves it on the /model selection;
  * the scout can instead follow the executor (its default) or the supervisor. */
+/** What the Models menu offers: haiku stays accepted by /fusion-config but is
+ * not a choice worth a button. */
+const menuModelsFor = (role) => modelsFor(role).filter((model) => model !== "haiku");
 const modelsFor = (role) => (role === "supervisor" ? [...MODELS, "session"] : role === "scout" ? [...MODELS, "executor", "supervisor"] : MODELS);
 
 export function parseRoleConfig(value) {
@@ -498,13 +501,17 @@ export function register(on) {
 			const nextRole = () => ROLES[(ROLES.indexOf(menuRole) + 1) % ROLES.length];
 			const nextEffort = () => EFFORTS[(EFFORTS.indexOf(current.effort) + 1) % EFFORTS.length];
 			return Box({
-				flexDirection: "row",
-				columnGap: 2,
+				flexDirection: "column",
 				children: [
+					Box({ flexDirection: "row", columnGap: 2, children: [
 					Button({ key: "fusion-role", label: `${menuRole} ⇄`, hotkey: "r", plain: true, onPress: () => { menuRole = nextRole(); redraw(); } }),
-					...modelsFor(menuRole).map((model, index) => Button({ key: `fusion-${model}`, label: model, hotkey: String(index + 1), plain: true, dimColor: model !== (config.models[menuRole] || (menuRole === "scout" ? "executor" : DEFAULT_MODELS[menuRole])), onPress: () => pick(model) })),
+					...menuModelsFor(menuRole).map((model, index) => Button({ key: `fusion-${model}`, label: model, hotkey: String(index + 1), plain: true, dimColor: model !== (config.models[menuRole] || (menuRole === "scout" ? "executor" : DEFAULT_MODELS[menuRole])), onPress: () => pick(model) })),
+					] }),
+					Box({ flexDirection: "row", columnGap: 2, children: [
 					Button({ key: "fusion-effort", label: `effort ${current.effort || "default"} ⇄`, hotkey: "e", plain: true, onPress: async () => { await saveChoice($, { role: menuRole, effort: nextEffort() }); redraw(); } }),
 					Button({ key: "fusion-config-cancel", label: "cancel", hotkey: "c", plain: true, onPress: () => { configMenuOpen = false; redraw(); } }),
+					Text({ dimColor: true, children: [roleLine(config)] }),
+					] }),
 				],
 			});
 		}
@@ -519,16 +526,18 @@ export function register(on) {
 			});
 		}
 		return Box({
-			flexDirection: "row",
-			columnGap: 2,
+			flexDirection: "column",
 			children: [
+				Box({ flexDirection: "row", columnGap: 2, children: [
 				...(foldable ? [Button({ key: "fusion-collapse", label: "▾", hotkey: "f", plain: true, onPress: () => { bandOpen = false; configMenuOpen = false; taskInputOpen = false; redraw(); } })] : []),
-				Text({ children: [`${modeOn ? (takeover ? "[takeover] " : "[ON] ") : "[off] "}${bandSummary(status)} · ${roleLine(config)}`] }),
+				Text({ children: [`${modeOn ? (takeover ? "[takeover] " : "[ON] ") : "[off] "}${bandSummary(status)}`] }),
 				Button({ key: "fusion-mode", label: modeOn ? "Mode off" : "Mode on", hotkey: "m", plain: true, onPress: async () => { await setMode($, !modeOn); redraw(); } }),
 				Button({ key: "fusion-start", label: "Start", hotkey: "s", plain: true, onPress: () => { taskInputOpen = true; configMenuOpen = false; redraw(); } }),
 				Button({ key: "fusion-status", label: "Status", hotkey: "t", plain: true, onPress: async () => { $.ui.toast(bandSummary(await readStatus($))); } }),
 				Button({ key: "fusion-config", label: "Models", hotkey: "c", plain: true, onPress: () => { configMenuOpen = true; taskInputOpen = false; redraw(); } }),
 				Button({ key: "fusion-clean", label: "Reset", hotkey: "x", plain: true, onPress: () => { takeover = false; submit(INSTRUCTIONS.clean); } }),
+				] }),
+				Text({ dimColor: true, children: [roleLine(config)] }),
 			],
 		});
 	});

@@ -61,6 +61,12 @@ function recordedSetup(statusText?: string, files: Record<string, string> = {}) 
 	return { recorded, files, settings, $, next, sessionStart, commandEntry, commandHandler, render, renderEntry };
 }
 
+/** The band's rows are nested Boxes; tests look at the buttons and texts. */
+function leaves(tree: unknown): { kind: string; key?: string; label?: string; children?: unknown[]; onPress?: () => unknown; onSubmit?: (text: string) => void }[] {
+	const node = tree as { kind: string; children?: unknown[] };
+	return node.kind === "Box" ? (node.children ?? []).flatMap(leaves) : [node as never];
+}
+
 const snapshot = JSON.stringify({ runId: "run-1234678", phase: "executing", executed: false, revisions: 0, finalFixUsed: false, scoutCalls: 1, model: { provider: "anthropic", modelId: "sonnet" }, pending: { action: "execute", requestId: "Fusion execute req-1" }, updatedAt: "2026-12-12T00:00:00.000Z" });
 
 describe("the Fusion mod", () => {
@@ -227,11 +233,16 @@ describe("the Fusion mod", () => {
 		const { recorded, $, next, renderEntry } = recordedSetup(snapshot);
 		const tree = (await renderEntry.handler($, { component: "AbovePrompt" }, next)) as { kind: string; children: unknown[] };
 		expect(tree.kind).toBe("Box");
+		// The summary and buttons are the first line; the role models the second.
+		const [first, second] = tree.children as { kind: string; children?: unknown[] }[];
+		expect(first.kind).toBe("Box");
+		expect(JSON.stringify(first)).not.toContain("scout");
+		expect(JSON.stringify(second)).toContain("sup session model · exec sonnet/xhigh · scout = exec");
 		const flat = JSON.stringify(tree);
 		expect(flat).toContain("run-1234");
 		expect(flat).toContain("pending execute");
 		for (const key of ["fusion-start", "fusion-status", "fusion-config", "fusion-clean"]) expect(flat).toContain(`"key":"${key}"`);
-		const statusButton = (tree.children as { kind: string; key?: string; onPress?: () => unknown }[]).find((child) => child.kind === "Button" && child.key === "fusion-status")!;
+		const statusButton = leaves(tree).find((child) => child.kind === "Button" && child.key === "fusion-status")!;
 		await statusButton.onPress!();
 		expect(recorded.toasts[0]).toContain("executing");
 		expect(recorded.promptSubmits).toHaveLength(0);
@@ -239,11 +250,11 @@ describe("the Fusion mod", () => {
 
 	test("the Models button opens the menu and a pick saves the role's model", async () => {
 		const { recorded, files, $, next, renderEntry } = recordedSetup(snapshot);
-		type Tree = { children: { kind: string; key?: string; onPress?: () => unknown }[] };
-		const draw = async () => (await renderEntry.handler($, { component: "AbovePrompt" }, next)) as Tree;
-		const press = async (key: string) => { await (await draw()).children.find((child) => child.key === key)!.onPress!(); };
+		const draw = async () => (await renderEntry.handler($, { component: "AbovePrompt" }, next)) as unknown;
+		const press = async (key: string) => { await leaves(await draw()).find((child) => child.key === key)!.onPress!(); };
 		await press("fusion-config");
 		await press("fusion-role");
+		expect(leaves(await draw()).map((node) => node.key)).not.toContain("fusion-haiku");
 		await press("fusion-opus");
 		expect(JSON.parse(files[".claude/fusion-config.json"])).toEqual({ scout: "opus" });
 		expect(recorded.promptSubmits).toHaveLength(0);
@@ -251,11 +262,11 @@ describe("the Fusion mod", () => {
 
 	test("the Start button opens the task input and submitting it starts the run instruction", async () => {
 		const { recorded, $, next, renderEntry } = recordedSetup(snapshot);
-		const band = (await renderEntry.handler($, { component: "AbovePrompt" }, next)) as { children: { kind: string; key?: string; onPress?: () => unknown }[] };
-		const start = band.children.find((child) => child.kind === "Button" && child.key === "fusion-start")!;
+		const band = await renderEntry.handler($, { component: "AbovePrompt" }, next);
+		const start = leaves(band).find((child) => child.kind === "Button" && child.key === "fusion-start")!;
 		await start.onPress!();
-		const inputTree = (await renderEntry.handler($, { component: "AbovePrompt" }, next)) as { children: { kind: string; key?: string; onSubmit?: (text: string) => void }[] };
-		const input = inputTree.children.find((child) => child.kind === "Input" && child.key === "fusion-task")!;
+		const inputTree = await renderEntry.handler($, { component: "AbovePrompt" }, next);
+		const input = leaves(inputTree).find((child) => child.kind === "Input" && child.key === "fusion-task")!;
 		input.onSubmit!("refactor the auth module");
 		await new Promise((resolve) => setTimeout(resolve, 5));
 		expect(recorded.promptSubmits).toHaveLength(1);
@@ -345,8 +356,7 @@ describe("the Fusion mod (guard registration detail)", () => {
 	});
 	test("in the desktop app the band folds to one Fusion on/off button that expands on click", async () => {
 		const { $, next, renderEntry, commandEntry } = recordedSetup(snapshot);
-		type Node = { kind: string; key?: string; label?: string; onPress?: () => unknown };
-		const draw = async (surface?: string) => ((await renderEntry.handler($, { component: "AbovePrompt", surface }, next)) as { children: Node[] }).children;
+		const draw = async (surface?: string) => leaves(await renderEntry.handler($, { component: "AbovePrompt", surface }, next)).filter((node) => node.kind === "Button");
 		expect((await draw("desktop")).map((node) => node.label)).toEqual(["Fusion off ▸"]);
 		expect((await draw("terminal")).some((node) => node.key === "fusion-mode")).toBe(true);
 		expect((await draw()).some((node) => node.key === "fusion-collapse")).toBe(false);
