@@ -62,7 +62,7 @@ From a checkout of this repository, pick one:
 
 | Way | How |
 | --- | --- |
-| Release tag | `pi install git:github.com/liodali/fusion-harness-extension@v0.4.3` (no checkout; the tag must exist on GitHub) |
+| Release tag | `pi install git:github.com/liodali/fusion-harness-extension@v0.4.5` (no checkout; the tag must exist on GitHub) |
 | Local package | `pi install ./` from the package root |
 | One-off | `pi --extension ./src/index.ts` |
 | Project-local development | Launch `pi` from the repository root. After you trust the project, Pi auto-discovers `.pi/extensions/fusion.ts`, which loads `src/index.ts` |

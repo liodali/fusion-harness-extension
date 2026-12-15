@@ -807,3 +807,11 @@ supervisor's once per run. In Claude Code the supervisor now follows
 Fusion on/off button. Verified by the unit suite and the Pi load check.
 Not exercised live: the amendments on any host, the OpenCode supervisor
 scout, and the folded band in the Desktop app.
+
+### v0.4.5: the band on two lines (2026-12-15)
+
+The Claude Code band keeps the status and buttons on its first line and the
+role models on a second, so the status no longer wraps in the Desktop app.
+The Models menu is two lines as well and no longer offers haiku
+(`/fusion-config` still accepts it). Verified by the unit suite. Not
+exercised live in the Desktop app.
