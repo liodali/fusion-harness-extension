@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { bandSummary, DEFAULT_EFFORTS, DEFAULT_MODELS, INSTRUCTIONS, isInside, isRiskyCommand, MODE_CONTEXT, parseConfigArgs, parseStatusSnapshot, register, resetStatusCache, unpaintedTheme } from "../hooks/register.js";
+import { AMENDMENT_CONTEXT, bandSummary, DEFAULT_EFFORTS, DEFAULT_MODELS, INSTRUCTIONS, isInside, isRiskyCommand, MODE_CONTEXT, parseConfigArgs, parseStatusSnapshot, register, resetStatusCache, unpaintedTheme } from "../hooks/register.js";
 
 interface Recorded {
 	events: { event: string; matcher: Record<string, unknown> | undefined; handler: (a: unknown, b: unknown, next: (value: unknown) => unknown) => Promise<unknown> }[];
@@ -358,5 +358,15 @@ describe("the Fusion mod (guard registration detail)", () => {
 		expect(open.map((node) => node.key)).toContain("fusion-mode");
 		await open.find((node) => node.key === "fusion-collapse")!.onPress!();
 		expect((await draw("desktop")).map((node) => node.key)).toEqual(["fusion-expand"]);
+	});
+	test("a message sent while a run is in progress is marked as an amendment", async () => {
+		const { recorded, $, next } = recordedSetup(snapshot);
+		const prompt = recorded.events.find((entry) => entry.event === "prompt.submit")!;
+		const context = async (input: Record<string, unknown>) => ((await prompt.handler($, input, next)) as { context?: string[] }).context;
+		expect(await context({ text: "also keep the old flag" })).toEqual([AMENDMENT_CONTEXT]);
+		expect(await context({ text: "x", command: "fusion-status" })).toBeUndefined();
+		expect(await context({ text: INSTRUCTIONS.status })).toBeUndefined();
+		const done = recordedSetup(JSON.stringify({ ...JSON.parse(snapshot), phase: "complete" }));
+		expect(((await done.recorded.events.find((entry) => entry.event === "prompt.submit")!.handler(done.$, { text: "new thing" }, done.next)) as { context?: string[] }).context).toBeUndefined();
 	});
 });

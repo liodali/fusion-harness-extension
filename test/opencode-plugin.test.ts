@@ -2684,6 +2684,35 @@ describe("/fusion-config command", () => {
 		expect((await tools.get("fusion_status")!.execute({}, context("one"))).content).toBe("No Fusion run in this session.");
 	});
 
+	test("a message sent to a session with an active run amends the run instead of starting a task", async () => {
+		const tools = new Map<string, Tool>();
+		const storage = memoryStorage();
+		const hooks = new Map<string, (event: never) => unknown>();
+		const commands: CommandDefinition[] = [];
+		await setupTest({
+			location: { directory: "/workspace" },
+			session: { context: async () => [], hook: async (name: string, callback: (event: never) => unknown) => { hooks.set(name, callback); }, switchAgent: async () => {}, prompt: async () => {} },
+			command: { list: async () => ({ data: [] }), transform: async (callback: (editor: { add(command: CommandDefinition): void }) => unknown) => { await callback({ add: (command: CommandDefinition) => commands.push(command) }); } },
+			tool: { hook: async () => {}, list: async () => [{ id: "subagent", execute: async () => ({ output: { sessionID: "child", status: "completed", output: "done" } }) }], transform: async (callback: (editor: { add(tool: Tool): void }) => void) => { callback({ add: (tool: Tool) => tools.set(tool.name, tool) }); } },
+		} as unknown as TestContext, storage);
+		const prompt = hooks.get("prompt") as unknown as (event: { sessionID: string; messageID: string; prompt: { text: string } }) => Promise<void>;
+		expect(prompt).toBeDefined();
+		const send = async (text: string, sessionID = "one", messageID = "msg_user") => { const event = { sessionID, messageID, prompt: { text } }; await prompt(event); return event.prompt.text; };
+		// No run: the message passes untouched.
+		expect(await send("add a flag")).toBe("add a flag");
+		await commands[0].execute({ sessionID: "one", prompt: { text: "Task" } });
+		const status = async () => JSON.parse((await tools.get("fusion_status")!.execute({}, context("one"))).content);
+		expect((await status()).runActive).toBe(true);
+		const marked = await send("also keep the old flag");
+		expect(marked).toContain("[Fusion amendment]");
+		expect(marked).toContain("also keep the old flag");
+		expect((await status()).originalTask).toContain("Amendment from the user during the run: also keep the old flag");
+		// Commands, Fusion's own injections and other sessions are left alone.
+		expect(await send("/fusion-status")).toBe("/fusion-status");
+		expect(await send("nudge", "one", "msg_fusion_nudge_1")).toBe("nudge");
+		expect(await send("hello", "two")).toBe("hello");
+	});
+
 	test("scout executor|supervisor is saved for the location", async () => {
 		const { config, published, storage, close } = await harness();
 		await config.execute({ sessionID: "one", prompt: { text: "scout supervisor" } });

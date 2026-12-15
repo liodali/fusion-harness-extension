@@ -132,6 +132,15 @@ export function unpaintedTheme(current, painted) {
 
 export const MODE_CONTEXT = "Fusion mode is ON in this workspace. For any request that changes files here, you are the Fusion supervisor, not the implementer: call fusion_start with the request (unless a run is already active), follow the protocol it returns, delegate the implementation with fusion_delegate, settle it with fusion_reconcile, and call fusion_reset when the work is done. Your own Edit and Write calls in this workspace are refused. Questions and read-only requests need no run: just answer them.";
 
+/** Added to a message the operator sends while a run is in progress, so the
+ * supervisor records it on the run instead of treating it as a new task. */
+export const AMENDMENT_CONTEXT = "A Fusion run is in progress in this workspace. Unless this message is only a question or a stop request, it amends the current run, not a new task: call fusion_amend with the user's words verbatim and follow what it returns. Do not call fusion_start for it.";
+
+/** True for a snapshot whose run can still take an amendment. */
+export function runInProgress(status) {
+	return !!status && status.phase !== "complete" && status.phase !== "failed";
+}
+
 /** True when `path` is inside `root`, with `.` and `..` resolved as text. */
 export function isInside(root, path) {
 	const resolve = (value) => {
@@ -399,9 +408,13 @@ export function register(on) {
 	on("command.run", { command: "fusion-clean" }, async ($) => { takeover = false; void $.prompt.submit({ text: INSTRUCTIONS.clean, asUser: true }).then(invalidateStatus); return {}; });
 
 	on("prompt.submit", async ($, e, next) => {
-		let armed = false;
-		try { armed = !e.command && !takeover && await isModeOn($); } catch {}
-		return next(armed ? { ...e, context: [...(e.context ?? []), MODE_CONTEXT] } : e);
+		const context = [];
+		try {
+			if (!e.command && !takeover && await isModeOn($)) context.push(MODE_CONTEXT);
+			// The band's own buttons submit "Use the fusion_… tool" prompts.
+			if (!e.command && !/^Use the fusion_\w+ tool/.test(String(e.text ?? ""))) { invalidateStatus(); if (runInProgress(await readStatus($))) context.push(AMENDMENT_CONTEXT); }
+		} catch {}
+		return next(context.length ? { ...e, context: [...(e.context ?? []), ...context] } : e);
 	});
 
 	on("tool.call", { tool: "Edit" }, gateEdit);

@@ -186,6 +186,24 @@ describe("Claude Code sidecar", () => {
 		}
 	});
 
+	test("fusion_amend records the user's addition on the run and frees the next revise", async () => {
+		const workspace = await tempWorkspace();
+		const { sidecar } = await sidecarFor(workspace);
+		try {
+			await expect(call(sidecar, "fusion_amend", { text: "also x" })).rejects.toThrow();
+			await call(sidecar, "fusion_start", { task: "edit the seed file" });
+			expect(await call(sidecar, "fusion_amend", { text: "keep the header" })).toContain("Include it in the brief");
+			await call(sidecar, "fusion_delegate", { action: "execute", title: "edit", brief: "Change seed.txt." });
+			expect(await call(sidecar, "fusion_amend", { text: "and the footer" })).toContain("does not count toward the revision limit");
+			const status = JSON.parse(await call(sidecar, "fusion_status"));
+			expect(status.originalTask).toContain("Amendment from the user during the run: keep the header");
+			expect(status.originalTask).toContain("Amendment from the user during the run: and the footer");
+			expect(status.amendmentPending).toBe(true);
+		} finally {
+			await sidecar.close();
+		}
+	});
+
 	test("stop settles the outstanding request as cancelled; configure validates and writes the agent files", async () => {
 		const workspace = await tempWorkspace();
 		const { sidecar } = await sidecarFor(workspace);
