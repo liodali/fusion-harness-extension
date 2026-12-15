@@ -17,7 +17,8 @@ configuration — making the repository itself a Claude Code plugin;
 v0.4.0 arms the Fusion supervisor mode (a plugin output style) and the
 manual-approve guard for risky commands during active runs; v0.4.2 adds
 the Claude Code mode switch and per-role models; v0.4.3 adds there the
-supervisor's model and effort, role efforts and the red input box (the
+supervisor's model and effort, role efforts and the red input box; v0.4.4
+adds mid-run amendments on all three hosts and the scout model choice (the
 OpenCode and Pi live parity gates were not rerun for either). The
 historical 2.3 serve-mode failure remains
 recorded in plan C6; the full evidence trail is below.
@@ -793,3 +794,16 @@ Verified by the unit suite, `claude plugin validate`, a headless session
 (the main loop ran on Opus) and a terminal session (border red, then
 restored byte for byte). Not exercised live: the efforts, the band's new
 buttons, and the Desktop app.
+
+### v0.4.4: mid-run amendments and the scout's model (2026-12-15)
+
+A message sent while a run is in progress amends that run instead of
+starting a new task, on all three hosts: Pi through its input hook,
+OpenCode through the session prompt hook, Claude Code through the new
+`fusion_amend` tool; the revision that applies it does not count toward the
+limit. The scout runs the executor's model by default and may run the
+supervisor's once per run. In Claude Code the supervisor now follows
+`/model` unless a tier is chosen, and the Desktop band folds to one
+Fusion on/off button. Verified by the unit suite and the Pi load check.
+Not exercised live: the amendments on any host, the OpenCode supervisor
+scout, and the folded band in the Desktop app.

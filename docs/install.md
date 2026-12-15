@@ -118,30 +118,31 @@ toasts the summary for free, **Models** opens the per-role picker, and
 **Reset** finishes the run. Anything that touches a run submits a prompt,
 so the mod is never a second controller; mode and model changes are saved
 by the mod itself, with no model turn. The band draws in the terminal, the **Desktop app's Code
-tab**, and the VS Code extension; where nothing draws (`claude -p`, the
+tab**, and the VS Code extension (in the Desktop app it starts folded to one **Fusion on/off** button); where nothing draws (`claude -p`, the
 Agent SDK), the commands still answer with text.
 
 Each role has its own model and reasoning effort:
 
 | Role | Default | Applied |
 | --- | --- | --- |
-| supervisor | `opus`, `low` | to the main session's requests while Fusion mode is on |
+| supervisor | your `/model` selection | a chosen tier applies to the main session's requests while Fusion mode is on |
 | executor | `sonnet`, `xhigh` | when the agent launches |
-| scout | `haiku` | when the agent launches |
+| scout | the executor's model (or `supervisor`) | when the agent launches |
 
 ```text
 /fusion-config supervisor opus low
 /fusion-config executor sonnet xhigh
 /fusion-config executor high
 /fusion-config supervisor session
+/fusion-config scout supervisor
 /fusion-config executor default
 ```
 
 Without a role, the choice is the executor's. The models are `haiku`,
 `sonnet`, `opus` and `fable`; the efforts `low`, `medium`, `high`, `xhigh` and
-`max` (`haiku` is sent none). `supervisor session` keeps your `/model`
-selection; otherwise the configured supervisor wins over `/model` while the
-mode is on, although Claude Code still displays the session's model. Choices
+`max` (`haiku` is sent none). The supervisor follows your `/model` selection
+unless you pick a tier for it (`supervisor session` or `supervisor default`
+goes back); a picked tier wins over `/model` while the mode is on, although Claude Code still displays the session's model. Choices
 are saved in `.claude/fusion-config.json`. A `CLAUDE_CODE_EFFORT_LEVEL`
 environment variable overrides the agents' effort.
 
