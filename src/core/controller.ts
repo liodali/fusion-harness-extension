@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { delegationError, scoutLimitError, type DelegationAction, type FusionPhase, type LifecycleState } from "./workflow.ts";
 import { needsContinuation } from "../settle.ts";
-import { buildExecutorPrompt, buildFinalFixPrompt, buildRevisionPrompt } from "../prompts.ts";
+import { buildAmendmentPrompt, buildExecutorPrompt, buildFinalFixPrompt, buildRevisionPrompt } from "../prompts.ts";
 import { parseExecutorReport } from "../report.ts";
 import type { WorkerCapabilities, WorkerReference, WorkerRuntime, WorkerTurnOptions, WorkerTurnRequest, WorkerTurnResult } from "./worker.ts";
 
@@ -59,6 +59,7 @@ export class FusionController {
 	private previousBudget?: { revisions: number; finalFixUsed: boolean };
 	private pendingTurn?: PendingDelegation;
 	private outcomeUnknown = false;
+	private amendmentTurn = false;
 	constructor(readonly state: LifecycleState, private services: ControllerServices = defaultControllerServices, private workerRuntime?: WorkerRuntime) {}
 
 	/** Bind the runtime selected by the host before starting the acquired turn. */
@@ -73,7 +74,7 @@ export class FusionController {
 
 	/** Mint a delegation's request identity without mutating state. */
 	requestIdFor(action: DelegationAction, brief: string): string {
-		return this.services.newRequestId(action, brief, action === "revise" ? this.state.revisions + 1 : 0);
+		return this.services.newRequestId(action, action === "revise" && this.state.amendmentPending ? `amendment\n${brief}` : brief, action === "revise" ? this.state.revisions + 1 : 0);
 	}
 
 	validateDelegation(action: DelegationAction, brief?: string): string | undefined {
@@ -93,7 +94,9 @@ export class FusionController {
 		this.submissionStarted = false;
 		this.previousBudget = { revisions: this.state.revisions, finalFixUsed: this.state.finalFixUsed };
 		this.state.delegating = true;
-		if (action === "revise") this.state.revisions += 1;
+		this.amendmentTurn = (action === "revise" || action === "final_fix") && !!this.state.amendmentPending;
+		if (this.amendmentTurn) this.state.amendmentPending = false;
+		if (action === "revise" && !this.amendmentTurn) this.state.revisions += 1;
 		if (action === "final_fix") this.state.finalFixUsed = true;
 		if (pendingId) this.pendingTurn = { action, requestId: pendingId };
 		return undefined;
@@ -146,6 +149,7 @@ export class FusionController {
 		if (!this.activeAction || this.submissionStarted || !this.previousBudget) return;
 		this.state.revisions = this.previousBudget.revisions;
 		this.state.finalFixUsed = this.previousBudget.finalFixUsed;
+		if (this.amendmentTurn) this.state.amendmentPending = true;
 		this.previousBudget = undefined;
 	}
 
@@ -227,6 +231,15 @@ export class FusionController {
 		});
 	}
 
+	/** Add a mid-run user message to the current task. Budgets, evidence and
+	 * any in-flight turn stay as they are. */
+	amend(text: string): void {
+		const task = this.state.originalTask ?? this.state.task ?? "";
+		this.state.originalTask = `${task}\n\nAmendment from the user during the run: ${text}`;
+		// Before the first executor turn the initial brief can still carry it.
+		if (this.state.executed || this.state.delegating) this.state.amendmentPending = true;
+	}
+
 	beginScout(): string | undefined {
 		const error = scoutLimitError(this.state.scoutCalls);
 		if (!error) this.state.scoutCalls += 1;
@@ -248,7 +261,7 @@ export class FusionController {
 
 	private initializeRun(task: string): void {
 		Object.assign(this.state, { runActive: true, phase: "planning", task, originalTask: task, executorBrief: undefined,
-			revisions: 0, finalFixUsed: false, executed: false, settleNudges: 0, scoutCalls: 0, resumePending: false });
+			revisions: 0, finalFixUsed: false, executed: false, settleNudges: 0, scoutCalls: 0, resumePending: false, amendmentPending: false });
 	}
 
 	prepareExecution(brief: string): void {
@@ -275,6 +288,7 @@ export class FusionController {
 	delegationPrompt(action: DelegationAction, brief: string, includeOriginalBrief = false): string {
 		const originalBrief = includeOriginalBrief ? this.state.executorBrief : undefined;
 		if (action === "execute") return buildExecutorPrompt(brief);
+		if (action === "revise" && this.amendmentTurn) return buildAmendmentPrompt(brief, originalBrief);
 		if (action === "revise") return buildRevisionPrompt(brief, this.state.revisions, originalBrief);
 		if (action === "final_fix") return buildFinalFixPrompt(brief, this.state.originalTask, originalBrief);
 		return "";
@@ -287,13 +301,13 @@ export class FusionController {
 
 	/** Deactivate presentation state while retaining the current task metadata. */
 	deactivate(): void {
-		Object.assign(this.state, { runActive: false, phase: "idle", settleNudges: 0, scoutCalls: 0, resumePending: false });
+		Object.assign(this.state, { runActive: false, phase: "idle", settleNudges: 0, scoutCalls: 0, resumePending: false, amendmentPending: false });
 	}
 
-	restore(run: { task: string; originalTask?: string; brief: string; revisions: number; finalFixUsed?: boolean }, resumePending: boolean): void {
+	restore(run: { task: string; originalTask?: string; brief: string; revisions: number; finalFixUsed?: boolean; manifest?: { state?: { amendmentPending?: boolean } } }, resumePending: boolean): void {
 		Object.assign(this.state, { runActive: true, task: run.task, originalTask: run.originalTask ?? run.task, executorBrief: run.brief,
 			revisions: run.revisions, finalFixUsed: run.finalFixUsed ?? false, executed: true, delegating: false,
-			settleNudges: 0, resumePending });
+			settleNudges: 0, resumePending, amendmentPending: run.manifest?.state?.amendmentPending === true });
 	}
 
 	setPhase(phase: FusionPhase): void { this.state.phase = phase; }
@@ -315,7 +329,7 @@ export class FusionController {
 		const error = this.resetError();
 		if (error) throw new Error(error);
 		Object.assign(this.state, { runActive: false, phase: "idle", task: undefined, originalTask: undefined, executorBrief: undefined,
-			revisions: 0, finalFixUsed: false, executed: false, delegating: false, settleNudges: 0, scoutCalls: 0, resumePending: false });
+			revisions: 0, finalFixUsed: false, executed: false, delegating: false, settleNudges: 0, scoutCalls: 0, resumePending: false, amendmentPending: false });
 		this.pendingTurn = undefined;
 		this.outcomeUnknown = false;
 	}

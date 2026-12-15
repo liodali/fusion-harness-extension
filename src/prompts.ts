@@ -107,6 +107,28 @@ ${feedback}
 Address every point, rerun the relevant checks, and report what changed. End your reply with the JSON report block described in your system prompt.`;
 }
 
+export function buildAmendmentPrompt(change: string, originalBrief?: string): string {
+	const briefSection = originalBrief?.trim()
+		? `# Original brief\n${originalBrief.trim()}\n\n`
+		: "";
+	return `The user amended the task while the run was in progress. Where the amendment conflicts with earlier instructions, the amendment wins.
+
+Inspect the current working tree before making changes; earlier work may need adjusting.
+
+${briefSection}# Amendment
+${change}
+
+Apply the amendment, rerun the relevant checks, and report what changed. End your reply with the JSON report block described in your system prompt.`;
+}
+
+export function buildAmendmentMessage(text: string): string {
+	return `[Fusion amendment] The user added this while the run is in progress. It is part of the current task, not a new one; where it conflicts with the earlier task, it wins.
+
+${text}
+
+If you have not delegated yet, include it in the brief. If the executor has already been delegated to, send it with fusion_delegate action "revise"; that revision does not count toward the revision limit. Check it in your final audit.`;
+}
+
 export function buildFinalFixPrompt(gaps: string, originalTask?: string, originalBrief?: string): string {
 	const taskSection = originalTask?.trim() ? `# Original user task\n${originalTask.trim()}\n\n` : "";
 	const briefSection = originalBrief?.trim() ? `# Original brief\n${originalBrief.trim()}\n\n` : "";

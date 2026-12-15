@@ -10,6 +10,9 @@ export interface DelegationState {
 	revisions: number;
 	finalFixUsed: boolean;
 	resumePending: boolean;
+	/** The user amended the task after an executor turn was admitted: the next
+	 * revise carries it and does not count toward the revision limit. */
+	amendmentPending?: boolean;
 }
 
 export interface LifecycleState extends DelegationState {
@@ -29,7 +32,8 @@ export function isLifecycleState(value: unknown): value is LifecycleState {
 	return ["runActive", "executed", "delegating", "finalFixUsed", "resumePending"].every((key) => typeof state[key] === "boolean") &&
 		["revisions", "scoutCalls", "settleNudges"].every((key) => Number.isSafeInteger(state[key]) && (state[key] as number) >= 0) &&
 		["idle", "planning", "executing", "reviewing", "revising", "finalizing", "scouting", "complete", "failed"].includes(state.phase as string) &&
-		[state.task, state.originalTask, state.executorBrief].every((v) => v === undefined || typeof v === "string");
+		[state.task, state.originalTask, state.executorBrief].every((v) => v === undefined || typeof v === "string") &&
+		(state.amendmentPending === undefined || typeof state.amendmentPending === "boolean");
 }
 
 export function delegationError(state: DelegationState, action: DelegationAction): string | undefined {
@@ -38,7 +42,7 @@ export function delegationError(state: DelegationState, action: DelegationAction
 	if (action === "revise" && !state.executed) return 'Cannot revise before the initial execution. Call fusion_delegate with action "execute" first.';
 	if (action === "final_fix" && !state.executed) return 'Cannot run the final fix before the initial execution. Call fusion_delegate with action "execute" first.';
 	if (action === "final_fix" && state.finalFixUsed) return "Final fix already used: only one final_fix is allowed per run. Report remaining gaps to the user.";
-	if (action === "revise" && state.revisions >= MAX_REVISIONS) return `Revision limit reached: at most ${MAX_REVISIONS} revisions are allowed. Take over the implementation yourself.`;
+	if (action === "revise" && !state.amendmentPending && state.revisions >= MAX_REVISIONS) return `Revision limit reached: at most ${MAX_REVISIONS} revisions are allowed. Take over the implementation yourself.`;
 	if (action === "resume" && !state.resumePending) return 'Nothing to resume: action "resume" is only valid right after /fusion-resume restores a durable run.';
 	return undefined;
 }

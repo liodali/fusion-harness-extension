@@ -49,7 +49,7 @@ import {
 import { type DelegationAction, formatRunStats } from "./metrics.ts";
 import {
 	buildScoutPrompt,
-	buildSupervisorPrompt,
+	buildAmendmentMessage, buildSupervisorPrompt,
 	MAX_FINAL_FIXES,
 	MAX_REVISIONS,
 	MAX_SCOUT_CALLS,
@@ -196,6 +196,7 @@ interface FusionState {
 	activeRun?: FusionRun;
 	delegationStartedAt?: number;
 	resumePending: boolean;
+	amendmentPending?: boolean;
 	/** Session-scoped run limits configured before any run record exists
 	 * (scout-only phase, or /fusion-budget before a run). Copied into the
 	 * run record when it materializes. */
@@ -628,7 +629,7 @@ export default function (pi: ExtensionAPI) {
 			snapshot.manifest = readRunManifest({ ...prior,
 				state: { runActive: state.runActive, phase: state.phase, task: state.task, originalTask: state.originalTask, executorBrief: state.executorBrief,
 					revisions: state.revisions, finalFixUsed: state.finalFixUsed, executed: state.executed, delegating: !!pending && state.delegating,
-					resumePending: state.resumePending, scoutCalls: state.scoutCalls, settleNudges: state.settleNudges },
+					resumePending: state.resumePending, scoutCalls: state.scoutCalls, settleNudges: state.settleNudges, amendmentPending: state.amendmentPending ?? false },
 				worker: (state.executorHandle?.resumeRef() ? { owner: prior.owner, runtime: state.executorSessionBackend ?? state.executorBackend, id: state.executorHandle.resumeRef()! } : prior.worker),
 				pending, recovery: pending ? "pending" : controller.uncertain ? "manual" : snapshot.status === "done" || snapshot.status === "failed" ? "settled" : "manual", lastResult: lastWorkerResult,
 				...(legacy !== undefined ? { adapterData: { ...prior.adapterData, legacyPi: { ...legacy,
@@ -2900,10 +2901,26 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("input", async (event, ctx) => {
-		if (!state.modeEnabled || event.source !== "interactive") {
+		if (event.source !== "interactive" || event.text.trim().startsWith("/")) {
 			return { action: "continue" };
 		}
-		if (event.text.trim().startsWith("/")) {
+		// Typed while the agent is working on a run (Fusion mode or /fusion):
+		// an amendment to that run, never a new task.
+		if (event.streamingBehavior && state.runActive && state.phase !== "complete" && state.phase !== "failed") {
+			if (event.images && event.images.length > 0) {
+				ctx.ui.notify("Fusion runs are text-only; image attachments are not supported.", "warning");
+				return { action: "handled" };
+			}
+			controller.amend(event.text);
+			let saved = true;
+			if (state.activeRun) {
+				state.activeRun.originalTask = state.originalTask;
+				try { await persistRunCritical(); } catch { saved = false; }
+			}
+			ctx.ui.notify(saved ? "Added to the current Fusion run." : "Added to the current Fusion run, but saving it failed: it will not survive a restart.", saved ? "info" : "warning");
+			return { action: "transform", text: buildAmendmentMessage(event.text) };
+		}
+		if (!state.modeEnabled) {
 			return { action: "continue" };
 		}
 		if (changingMode) { ctx.ui.notify("Fusion mode change is in progress.", "error"); return { action: "handled" }; }
