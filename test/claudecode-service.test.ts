@@ -339,7 +339,7 @@ describe("Claude Code sidecar", () => {
 		const { executorAgentMarkdown, scoutAgentMarkdown, validateClaudeModel } = await import("../src/claudecode/service.ts");
 		const { readFile } = await import("node:fs/promises");
 		expect(await readFile("agents/fusion-executor.md", "utf8")).toBe(executorAgentMarkdown(validateClaudeModel("sonnet")));
-		expect(await readFile("agents/fusion-scout.md", "utf8")).toBe(scoutAgentMarkdown(validateClaudeModel("haiku")));
+		expect(await readFile("agents/fusion-scout.md", "utf8")).toBe(scoutAgentMarkdown(validateClaudeModel("sonnet")));
 	});
 
 	test("the doctor reports the sidecar backend honestly", async () => {

@@ -40,7 +40,7 @@ Needs CLI **2.1.287+** and Bun.
 <task>
 ```
 
-You get a live band above the prompt (**Mode**, **Start**, **Models**, **Reset**), the fusion commands, and the executor and scout agents. With Fusion mode on, requests that change files go through the executor and the supervisor's own edits are refused. In that mode the input box turns red, `fusion on` shows beside the permission mode, and the supervisor runs Opus at low effort; the executor runs Sonnet at xhigh. Change any role with `/fusion-config supervisor|executor|scout <model> <effort>`. [More →](docs/install.md#installing-for-claude-code)
+You get a live band above the prompt (**Mode**, **Start**, **Models**, **Reset**; in the desktop app it folds to one **Fusion on/off** button that opens it), the fusion commands, and the executor and scout agents. With Fusion mode on, requests that change files go through the executor and the supervisor's own edits are refused. In that mode the input box turns red, `fusion on` shows beside the permission mode, the supervisor stays on your `/model` selection unless you pick a tier for it, the executor runs Sonnet at xhigh, and the scout follows the executor's model. Change any role with `/fusion-config supervisor|executor|scout <model> <effort>`. [More →](docs/install.md#installing-for-claude-code)
 
 ### OpenCode
 
