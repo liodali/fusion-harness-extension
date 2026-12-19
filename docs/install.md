@@ -62,7 +62,7 @@ From a checkout of this repository, pick one:
 
 | Way | How |
 | --- | --- |
-| Release tag | `pi install git:github.com/liodali/fusion-harness-extension@v0.4.5` (no checkout; the tag must exist on GitHub) |
+| Release tag | `pi install git:github.com/liodali/fusion-harness-extension@v0.4.6` (no checkout; the tag must exist on GitHub) |
 | Local package | `pi install ./` from the package root |
 | One-off | `pi --extension ./src/index.ts` |
 | Project-local development | Launch `pi` from the repository root. After you trust the project, Pi auto-discovers `.pi/extensions/fusion.ts`, which loads `src/index.ts` |
@@ -389,7 +389,7 @@ published npm packages; it does not accept the downloaded tarball directly.
 The artifact path configures the installed local `node_modules` directory
 through `opencode.json` instead.
 
-**Supported versions: OpenCode v2.2.3 – v2.2.5 and v2.4.1 – v2.4.2.** The plugin
+**Supported versions: OpenCode v2.2.3 – v2.2.5, v2.4.1 – v2.4.2 and v2.6.4.** The plugin
 API is hand-mirrored in `src/opencode/index.ts` — there is no `@opencode-ai`
 dependency — so an OpenCode release outside these legs must be re-pinned and
 its surfaces reverified (plugin tools/commands, `session.execution.*` and
@@ -635,7 +635,7 @@ recommended fix.
   never applied by the diagnostic itself.
 - Versions: the loaded Fusion package identity (from the installed manifest)
   and the host version. On OpenCode the doctor names Fusion's supported
-  range (v2.2.3 – v2.2.5, v2.4.1 – v2.4.2) and warns — with the re-pin
+  range (v2.2.3 – v2.2.5, v2.4.1 – v2.4.2, v2.6.4) and warns — with the re-pin
   requirement — when the running host is outside it. On Pi the host version
   is the loaded `@earendil-works/pi-coding-agent` package; when it cannot be
   observed, the report says so instead of guessing.

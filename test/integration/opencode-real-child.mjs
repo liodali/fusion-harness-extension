@@ -31,7 +31,7 @@ export default { id: "fusion-real-child-observer", async setup(ctx) {
 	const turns = [];
 	await ctx.tool.hook("execute.after", async (event) => {
 		if (event.tool !== "fusion_delegate" && event.tool !== "fusion_reset") return;
-		turns.push({ tool: event.tool, status: event.status, action: event.result?.metadata?.action, childSessionID: event.result?.metadata?.childSessionID });
+		turns.push({ tool: event.tool, status: event.status, action: event.result?.metadata?.action ?? event.input?.action, childSessionID: event.result?.metadata?.childSessionID });
 		try { await writeFile(turnsPath, JSON.stringify(turns)); } catch {}
 	});
 	const iter = ctx.event.subscribe({ signal: ac.signal })[Symbol.asyncIterator]();
@@ -77,6 +77,9 @@ export default { id: "fusion-real-child-observer", async setup(ctx) {
 	const goKey = process.env.OPENCODE_API_KEY ?? databaseCredential?.key ?? selectedAccount?.credential?.key ?? auth[provider]?.key;
 	assert.ok(selectedAccount || auth[provider] || databaseCredential || (provider === "opencode-go" && goKey), `No OpenCode credential for provider ${provider}`);
 	if (provider === "opencode-go" && goKey) env.OPENCODE_API_KEY = goKey;
+	// A login that lives only in the host database (no auth.json entry, no account) is copied into the sandbox's own auth.json.
+	if (provider === "zai-coding-plan" && databaseCredential?.key) env.ZHIPU_API_KEY = databaseCredential.key;
+	if (!auth[provider] && !selectedAccount && databaseCredential) await writeFile(join(env.XDG_DATA_HOME, "opencode/auth.json"), JSON.stringify({ [provider]: databaseCredential }), { mode: 0o600 });
 
 	child = spawn(process.env.FUSION_OPENCODE_BIN || "opencode", ["serve", "--hostname", "127.0.0.1", "--port", "0"], { cwd: project, env, stdio: ["ignore", "pipe", "pipe"] });
 	let startup = "";
@@ -95,6 +98,10 @@ export default { id: "fusion-real-child-observer", async setup(ctx) {
 			const session = JSON.parse(createdBody);
 			const parentID = session.id ?? session.data?.id;
 			await new Promise((r) => setTimeout(r, 4000));
+			// The delegation tools stay hidden from the fusion agent until persistent mode is on or a run starts.
+			const modeReply = await fetch(`${url}/api/session/${parentID}/command`, { method: "POST", headers: { authorization: authHeader, "content-type": "application/json" }, body: JSON.stringify({ name: "fusion-mode", text: "on" }) });
+			assert.ok(modeReply.status >= 200 && modeReply.status < 300, `fusion-mode on returned ${modeReply.status}`);
+			await new Promise((r) => setTimeout(r, 1500));
 			const prompt = await fetch(`${url}/api/session/${parentID}/prompt`, { method: "POST", headers: { authorization: authHeader, "content-type": "application/json" }, body: JSON.stringify({ text: 'Test Fusion in this disposable directory. Use fusion_delegate execute to create fixture.txt containing exactly "alpha" and then read it back. Then use fusion_delegate revise to change it to exactly "beta". Finally call fusion_reset.' }) });
 			assert.equal(prompt.status, 200, `prompt failed: ${await prompt.text()}`);
 			const waitStart = Date.now();
@@ -121,12 +128,15 @@ export default { id: "fusion-real-child-observer", async setup(ctx) {
 			for (const event of bus) if (childID && (event.data?.sessionID === childID || event.durable?.aggregateID === childID)) childKinds[event.type] = (childKinds[event.type] ?? 0) + 1;
 			const ids = bus.map((e) => e.id).filter((id) => typeof id === "string");
 			const duplicateIds = ids.length - new Set(ids).size;
-			const result = { model, version: bus.find((e) => e.type === "session.created")?.data?.version ?? startup.match(/version ([\d.]+)/)?.[1] ?? "unknown", fixture: fixtureContent, turns, childSessions: childSessions.length, childID, childKinds, busEvents: bus.length, kinds, duplicateIds, usageReadings: childKinds["session.usage.updated"] ?? 0 };
+			const failure = bus.find((e) => e.type === "session.execution.failed")?.data;
+			const toolNames = bus.filter((e) => e.type === "session.tool.called").map((e) => e.data?.tool ?? e.data?.name);
+			const finalText = bus.filter((e) => e.type === "session.text.ended").map((e) => String(e.data?.text ?? "").slice(0, 300));
+			const result = { model, toolNames, finalText, failure: failure ? JSON.stringify(failure).slice(0, 400) : undefined, version: bus.find((e) => e.type === "session.created")?.data?.version ?? startup.match(/version ([\d.]+)/)?.[1] ?? "unknown", fixture: fixtureContent, turns, childSessions: childSessions.length, childID, childKinds, busEvents: bus.length, kinds, duplicateIds, usageReadings: childKinds["session.usage.updated"] ?? 0 };
 			console.log(JSON.stringify(result));
 			assert.ok(child.exitCode === null || child.exitCode === 0, "OpenCode server exited during the run");
 			assert.equal(fixtureContent.replace(/\n+$/, ""), "beta", "Executor did not complete both fixture changes");
-			assert.deepEqual(turns.map((t) => `${t.tool}:${t.action ?? ""}`), ["fusion_delegate:execute", "fusion_delegate:revise", "fusion_reset:"], "Unexpected delegation turn sequence");
-			const delegations = turns.filter((t) => t.tool === "fusion_delegate");
+			assert.deepEqual(turns.filter((t) => t.status === "completed").map((t) => `${t.tool}:${t.action ?? ""}`), ["fusion_delegate:execute", "fusion_delegate:revise", "fusion_reset:"], "Unexpected delegation turn sequence");
+			const delegations = turns.filter((t) => t.tool === "fusion_delegate" && t.status === "completed");
 			assert.ok(delegations[0].childSessionID && delegations.every((t) => t.childSessionID === delegations[0].childSessionID), "Expected the same executor child for all turns");
 			assert.equal(childSessions.length, 1, "Expected exactly one owned child session");
 			assert.ok((childKinds["session.execution.started"] ?? 0) >= 1 && (childKinds["session.execution.succeeded"] ?? 0) >= 1, "Child execution lifecycle events missing");

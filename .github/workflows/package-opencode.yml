@@ -67,7 +67,7 @@ jobs:
         # envelope rename; 2.4.0 itself is type-supported but its strict
         # OpenTUI 0.9.4 peer range predates the 2.4.1 relaxation, so live
         # acceptance pins 2.4.1, docs/opencode-contract-matrix.md). 2.5.1
-        # and 2.6.4 are model-free coverage only: not yet in the declared supported range.
+        # is model-free coverage only: not yet in the declared supported range. 2.6.4 is live-accepted (docs/install.md).
         opencode-cli-version: ['2.2.5', '2.3.0', '2.3.2', '2.4.1', '2.5.1', '2.6.4']
     env:
       OPENCODE_CLI_VERSION: ${{ matrix.opencode-cli-version }}

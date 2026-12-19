@@ -2221,7 +2221,7 @@ export default {
 		// explicit action and states honestly that this host exposes no local
 		// credential validation to the plugin.
 		const FUSION_COMMAND_NAMES = ["fusion-run", "fusion-mode", "fusion-config", "fusion-budget", "fusion-status", "fusion-stats", "fusion-resume", "fusion-clean", "fusion-stop", "fusion-doctor"];
-		const SUPPORTED_HOST_RANGE = "v2.2.3 – v2.2.5, v2.4.1 – v2.4.2";
+		const SUPPORTED_HOST_RANGE = "v2.2.3 – v2.2.5, v2.4.1 – v2.4.2, v2.6.4";
 		function hostSupportsOpenCode(version: string | undefined): boolean | undefined {
 			if (version === undefined) return undefined;
 			const parsed = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version);
@@ -2234,7 +2234,9 @@ export default {
 			// its serve-mode parent-completion gap was never live-cleared — so
 			// hosts outside the declared legs still warn with the re-pin
 			// requirement.
-			return (major === 2 && minor === 2 && patch >= 3 && patch <= 5) || (major === 2 && minor === 4 && patch >= 1 && patch <= 2);
+			// 2.6.4 was live-accepted with a real model: a delegate, a revise and a
+			// reset through one executor child, with usage reported.
+			return (major === 2 && minor === 2 && patch >= 3 && patch <= 5) || (major === 2 && minor === 4 && patch >= 1 && patch <= 2) || (major === 2 && minor === 6 && patch === 4);
 		}
 		async function doctorFacts(sessionID: string): Promise<DoctorFacts> {
 			const identity = await loadedPackageIdentity(import.meta.url);
