@@ -815,3 +815,14 @@ role models on a second, so the status no longer wraps in the Desktop app.
 The Models menu is two lines as well and no longer offers haiku
 (`/fusion-config` still accepts it). Verified by the unit suite. Not
 exercised live in the Desktop app.
+
+### v0.4.6: OpenCode 2.6.4 supported (2026-12-19)
+
+OpenCode 2.6.4 joins the declared supported range. Live with a real model
+(`zai-coding-plan/glm-5.3-flash`, serve mode): a delegate execute, a revise
+and a reset ran through one executor child, `fixture.txt` ended as `beta`,
+and usage was reported. The model-free host checks pass on 2.6.4 as well.
+The opt-in live probe now turns persistent mode on first (the delegation
+tools are hidden otherwise), carries a database-only login into its sandbox
+and judges the completed calls by their input action. Not exercised live:
+Pi, Claude Code, and the amendments and scout choice on any host.
