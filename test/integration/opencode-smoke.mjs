@@ -201,7 +201,7 @@ export default {
 	let result;
 	while (Date.now() < deadline) {
 		try { result = JSON.parse(await readFile(join(project, "probe-result.json"), "utf8")); break; }
-		catch (error) { if (error.code !== "ENOENT") throw error; }
+		catch (error) { if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error; }
 		await delay(50);
 	}
 	assert.ok(result, "Plugin setup did not produce a probe result");

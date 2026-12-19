@@ -87,7 +87,8 @@ export default { id: "fusion-restart-probe", async setup(ctx) {
 	async function waitForFile(path) {
 		const deadline = Date.now() + 30000;
 		while (Date.now() < deadline) {
-			try { return JSON.parse(await readFile(path, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw error; }
+			// A missing file, or one caught mid-write, is retried.
+			try { return JSON.parse(await readFile(path, "utf8")); } catch (error) { if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error; }
 			if (child.exitCode !== null) throw new Error("OpenCode exited before the probe finished");
 			await delay(50);
 		}
